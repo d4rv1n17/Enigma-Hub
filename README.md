@@ -2,6 +2,8 @@
 
 Desktop launcher for Enigma Studio apps and games. Windows 10/11, per-user installation.
 
+Enigma Hub 1.4.0 adds **Enigma Control 4.1+**: displays, audio, screenshots, clipboard tools and workspace scenarios. Control is distributed as a verified full application package, with transactional updates, a file ownership manifest, full-package verification and removal that preserves user data. Hub discovers registered, autostart and running portable installations. Windows background startup launches Control without showing the Hub window. Exit Control from its tray before updating. Video recording/replay requires a separately provided local FFmpeg; Hub does not bundle it.
+
 ## Install
 
 Download **EnigmaHubSetup.exe** from [Releases](https://github.com/d4rv1n17/Enigma-Hub/releases/latest). Setup lets you choose the installation folder and desktop shortcut. Remove Hub through Windows Settings → Apps. Product installations and personal preferences are preserved.

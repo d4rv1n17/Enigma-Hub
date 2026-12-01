@@ -19,9 +19,11 @@ from urllib.parse import urlsplit
 from hub_update import VERSION as HUB_VERSION, HubUpdateWorker, digest_file
 from hub_experience import copy as workspace_copy, PREMIUM_STYLE
 from hub_safety import reject_reparse
-from hub_products import installed_version, version_key
+from hub_products import installed_version, version_key, registered_folder
+from hub_packages import install_package, verify_package, remove_package
+import hub_control
 from hub_games import find_installed_game, valid_web_url
-from hub_ecosystem import LaunchBroker, running_product, installed_hub_ready
+from hub_ecosystem import LaunchBroker, running_product, running_executable, installed_hub_ready
 from hub_windows import set_process_identity, set_shortcut_identity
 
 from PyQt5.QtCore import Qt, QRectF, QSize, QThread, QTimer, QElapsedTimer, QVariantAnimation, QPropertyAnimation, QEasingCurve, pyqtSignal
@@ -41,6 +43,7 @@ REPO = "d4rv1n17/Enigma-Cube"
 PRODUCTS = [
     {"id": "cube", "name": "Enigma Cube", "kind": "APP", "version": "3.2.1", "tag": "Тренировка · Таймер · Умный куб", "desc": "Всё для спидкубинга: точный таймер, курсы, скрамблы и поддержка умных кубов.", "color": "#303030", "repo": "d4rv1n17/Enigma-Cube", "asset": "EnigmaCube-Setup-{version}.exe", "exe": "EnigmaCube.exe", "url": "https://github.com/d4rv1n17/Enigma-Cube/releases/latest", "folder": "Enigma Cube"},
     {"id": "disk", "name": "Enigma Disk", "kind": "APP", "version": "2.0", "tag": "Анализ · История · Очистка", "desc": "Узнайте, какие папки растут, сравнивайте снимки дисков и находите, что занимает место.", "color": "#303030", "repo": "d4rv1n17/Enigma-Disk", "asset": "EnigmaDisk-portable.exe", "exe": "EnigmaDisk.exe", "url": "https://github.com/d4rv1n17/Enigma-Disk/releases/latest", "folder": "Enigma Disk"},
+    {"id": "control", "name": "Enigma Control", "kind": "APP", "version": "4.1.0", "tag": "Экраны · Звук · Рабочий стол", "desc": "Мониторы, звук, скриншоты, запись экрана, буфер обмена и сценарии рабочего места.", "color": "#303030", "repo": "d4rv1n17/Enigma-Control", "asset": "EnigmaControl-Windows-x64.zip", "exe": "EnigmaControl.exe", "url": "https://github.com/d4rv1n17/Enigma-Control/releases/latest", "folder": "Enigma Control", "package": "zip", "uninstall_key": "EnigmaControl"},
 ]
 GAMES = [
     {"id": "veil-of-fear", "name": "Veil of Fear", "genre": "SURVIVAL HORROR", "desc": "Погрузитесь в мир, где страх скрывается за каждой дверью.", "mark": "◉", "tint": "#27282d"},
@@ -75,6 +78,17 @@ METADATA = {
     "es": {"cube":("Temporizador · Entrenamiento · Cubo inteligente","Todo para el speedcubing: temporizador preciso, cursos, scrambles y compatibilidad con cubos inteligentes."),"disk":("Análisis · Historial · Limpieza","Descubre qué carpetas crecen, compara instantáneas de disco y encuentra qué ocupa espacio."),"veil-of-fear":("TERROR DE SUPERVIVENCIA","Adéntrate en un mundo donde el miedo se esconde tras cada puerta."),"twins-hunt":("TERROR · HISTORIA","Dos destinos. Una cacería. Una historia de Enigma Studio."),"last-signal":("TERROR PSICOLÓGICO","Cuando la señal se apaga, solo queda seguir adelante.")},
     "fr": {"cube":("Minuteur · Entraînement · Cube connecté","Tout pour le speedcubing : minuteur précis, cours, mélanges et prise en charge des cubes connectés."),"disk":("Analyse · Historique · Nettoyage","Repérez les dossiers qui grossissent, comparez les instantanés et trouvez ce qui occupe l’espace."),"veil-of-fear":("SURVIE · HORREUR","Entrez dans un monde où la peur se cache derrière chaque porte."),"twins-hunt":("HORREUR · RÉCIT","Deux destins. Une chasse. Une histoire d’Enigma Studio."),"last-signal":("HORREUR PSYCHOLOGIQUE","Quand le signal s’éteint, il ne reste qu’à avancer.")},
 }
+
+
+for _language, _control_copy in {
+    'en': ('Displays · Audio · Capture', 'Manage displays and sound, capture and record your screen, reuse clipboard items, and automate your workspace.'),
+    'ru': ('Экраны · Звук · Съёмка', 'Настраивайте мониторы и звук, делайте снимки и записи экрана, работайте с буфером обмена и сценариями.'),
+    'ro': ('Ecrane · Sunet · Captură', 'Configurează monitoarele și sunetul, capturează ecranul și automatizează spațiul de lucru.'),
+    'de': ('Bildschirme · Audio · Aufnahme', 'Bildschirme und Ton verwalten, Bildschirm aufnehmen, Zwischenablage nutzen und den Arbeitsplatz automatisieren.'),
+    'es': ('Pantallas · Audio · Captura', 'Configura pantallas y sonido, captura y graba la pantalla, usa el portapapeles y automatiza tu espacio.'),
+    'fr': ('Écrans · Audio · Capture', 'Gérez les écrans et le son, capturez et enregistrez l’écran, réutilisez le presse-papiers et automatisez votre espace.')
+}.items():
+    METADATA[_language]['control'] = _control_copy
 
 
 def meta(item):
@@ -277,6 +291,10 @@ class ProductWorker(QThread):
             reject_reparse(self.install_dir / (self.product["exe"] + ".new"))
             if self.action == "verify":
                 self.progress.emit(35, workspace_copy("verify", Hub.lang))
+                if self.product.get('package') == 'zip':
+                    verify_package(self.install_dir)
+                    self.done.emit('verify', '', '', str(self.install_dir))
+                    return
                 if not self.expected_hash:
                     raise ValueError(workspace_copy("no_baseline", Hub.lang))
                 if digest_file(self.install_dir / self.product["exe"]) != self.expected_hash:
@@ -301,7 +319,7 @@ class ProductWorker(QThread):
                     if version_key(current) and version_key(version) <= version_key(current):
                         self.done.emit("current", current, "", str(self.install_dir))
                         return
-                wanted = self.product["asset"].format(version=version) if self.product["id"] == "cube" else self.product["asset"]
+                wanted = self.product["asset"].format(version=version)
                 asset = next((a for a in release.get("assets", []) if a.get("name") == wanted), None)
                 if not asset:
                     raise ValueError(f"Release asset not found: {wanted}")
@@ -361,7 +379,17 @@ class ProductWorker(QThread):
                 self.install_dir.parent.mkdir(parents=True, exist_ok=True)
                 if running_product(self.install_dir / self.product['exe']):
                     raise RuntimeError('Close ' + self.product['name'] + ' before updating. Your work has not been interrupted.')
-                if self.product["id"] == "cube":
+                if self.product.get('package') == 'zip':
+                    self.progress.emit(85, tr('progress_install'))
+                    def finalize_control():
+                        undo = hub_control.register(self.install_dir, version)
+                        try:
+                            create_shortcuts(self.product['name'], self.install_dir / self.product['exe'])
+                        except Exception:
+                            undo()
+                            raise
+                    install_package(target, self.install_dir, version, finalize_control)
+                elif self.product["id"] == "cube":
                     args = [str(target), "--quiet", "--dir", str(self.install_dir)]
                     if self.action == "update":
                         args.insert(1, "--update")
@@ -394,7 +422,11 @@ class ProductWorker(QThread):
                 if running_product(self.install_dir / self.product['exe']):
                     raise RuntimeError('Close ' + self.product['name'] + ' before uninstalling.')
                 self.progress.emit(25, tr("progress_remove"))
-                if self.product["id"] == "cube":
+                if self.product.get('package') == 'zip':
+                    remove_package(self.install_dir)
+                    hub_control.unregister(self.install_dir)
+                    remove_shortcuts(self.product['name'])
+                elif self.product["id"] == "cube":
                     executable = self.install_dir / self.product["exe"]
                     result = subprocess.run(
                         [str(executable), "--uninstall", "--quiet"],
@@ -901,6 +933,8 @@ class Hub(QMainWindow):
         self.hub_update_timer = QTimer(self)
         self.hub_update_timer.setInterval(4 * 60 * 60 * 1000)
         self.hub_update_timer.timeout.connect(self.check_hub_update)
+        self.hub_update_timer.timeout.connect(lambda: self.check_updates(silent=True, include_hub=False)
+                                             if self.state.get('auto_check', True) else None)
         self.hub_update_timer.start()
         QTimer.singleShot(5000, self.check_hub_update)
         if self.state.get("auto_check", True):
@@ -1708,18 +1742,13 @@ class Hub(QMainWindow):
             if detected:
                 self.state["installed"][product["id"]] = detected
             return True
-        try:
-            import winreg
-            key=r"Software\Microsoft\Windows\CurrentVersion\Uninstall\EnigmaCube" if product["id"]=="cube" else r"Software\Microsoft\Windows\CurrentVersion\Uninstall\EnigmaDisk"
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER,key) as handle:
-                location,_=winreg.QueryValueEx(handle,"InstallLocation")
-            if (Path(location)/product["exe"]).is_file():
-                self.state["paths"][product["id"]]=location
-                detected = installed_version(product, Path(location))
-                if detected:
-                    self.state["installed"][product["id"]] = detected
-                return True
-        except (ImportError,OSError): pass
+        location = registered_folder(product)
+        if location:
+            self.state['paths'][product['id']] = str(location)
+            detected = installed_version(product, location)
+            if detected:
+                self.state['installed'][product['id']] = detected
+            return True
         return False
 
     def refresh_product_states(self):
@@ -1948,16 +1977,30 @@ class Hub(QMainWindow):
         if self.is_installed(product):self.launch_product(product)
         else:self.start_task(product,"install")
 
-    def launch_product(self,product):
+    def launch_product(self,product,background=False):
         if self.product_busy():
             return
         exe=Path(self.state["paths"][product["id"]])/product["exe"]
         if not exe.is_file():self.notify(product["name"],tr("unsupported"));return
         try:
+            if product['id'] == 'control':
+                active = running_executable('EnigmaControl.exe')
+                if active and os.path.normcase(os.path.abspath(active)) != os.path.normcase(os.path.abspath(exe)):
+                    messages = {'en': 'Another portable Control is still running. Exit it from its tray menu, then launch the Hub version.',
+                                'ru': 'Другая portable-копия Control ещё работает. Выберите «Выход» в её трее, затем запустите версию из Hub.',
+                                'ro': 'O altă copie Control rulează. Închideți-o din zona de notificare.',
+                                'de': 'Eine andere Control-Kopie läuft. Beenden Sie diese im Infobereich.',
+                                'es': 'Otra copia de Control sigue abierta. Sal desde su bandeja.',
+                                'fr': 'Une autre copie de Control est active. Quittez-la depuis son icône de notification.'}
+                    self.notify(product['name'], messages[Hub.lang])
+                    return
             if not hasattr(self, 'launch_broker'):
                 self.launch_broker = LaunchBroker()
                 QApplication.instance().aboutToQuit.connect(self.launch_broker.close)
-            process = subprocess.Popen([str(exe)], cwd=str(exe.parent),
+            args = [str(exe)]
+            if background and product['id'] == 'control':
+                args.append('--background')
+            process = subprocess.Popen(args, cwd=str(exe.parent),
                                        env=self.launch_broker.environment(product['id']))
             self.ecosystem_processes = getattr(self, 'ecosystem_processes', [])
             self.ecosystem_processes.append(process)
@@ -1972,7 +2015,8 @@ class Hub(QMainWindow):
     def start_task(self,product,action):
         if self.product_busy():
             return
-        if action in ('install', 'update') and getattr(sys, 'frozen', False) and not installed_hub_ready():
+        required_hub = (1, 4, 0, 0) if product['id'] == 'control' else (1, 3, 0, 0)
+        if action in ('install', 'update') and getattr(sys, 'frozen', False) and not installed_hub_ready(required_hub):
             messages = {
                 'en': 'Install or update Enigma Hub 1.3.0 or newer with EnigmaHubSetup.exe first, then reopen Hub from the Start menu. This unregistered copy cannot manage dependent product installations.',
                 'ru': 'Сначала установите или обновите Enigma Hub 1.3.0 или новее через EnigmaHubSetup.exe, затем откройте Hub из меню «Пуск». Запущенная незарегистрированная копия не может устанавливать зависимые приложения.',
@@ -1980,7 +2024,7 @@ class Hub(QMainWindow):
                 'de': 'Installieren Sie Enigma Hub 1.3.0+ mit EnigmaHubSetup.exe und öffnen Sie Hub über das Startmenü.',
                 'es': 'Instala Enigma Hub 1.3.0+ con EnigmaHubSetup.exe y abre Hub desde el menú Inicio.',
                 'fr': 'Installez Enigma Hub 1.3.0+ avec EnigmaHubSetup.exe, puis ouvrez Hub depuis le menu Démarrer.'}
-            self.notify('Enigma Hub', messages[Hub.lang])
+            self.notify('Enigma Hub', messages[Hub.lang].replace('1.3.0', '1.4.0' if product['id'] == 'control' else '1.3.0'))
             return
         if action in ('install', 'update', 'remove'):
             try:
@@ -1992,6 +2036,14 @@ class Hub(QMainWindow):
                         'de': 'Schließen Sie {name}, bevor Sie die Installation ändern.',
                         'es': 'Cierra {name} antes de modificar la instalación.',
                         'fr': 'Fermez {name} avant de modifier son installation.'}
+                    if product['id'] == 'control':
+                        hints = {'en': 'Use Exit in the Control tray menu; closing its window keeps it running.',
+                                 'ru': 'Выберите «Выход» в меню значка Control в трее: закрытие окна оставляет приложение работающим.',
+                                 'ro': 'Închideți Control din meniul pictogramei din zona de notificare.',
+                                 'de': 'Beenden Sie Control über das Menü im Infobereich.',
+                                 'es': 'Sal de Control desde el menú de su icono en la bandeja.',
+                                 'fr': 'Quittez Control depuis le menu de son icône de notification.'}
+                        messages[Hub.lang] += '\n\n' + hints[Hub.lang]
                     self.notify(product['name'], messages[Hub.lang].format(name=product['name']))
                     return
             except OSError as error:
@@ -2602,7 +2654,7 @@ class Hub(QMainWindow):
             return
         product = next((p for p in PRODUCTS if p['id'] == request.get('product')), None)
         action = request.get('action')
-        if product is None or action not in ('open', 'launch', 'updates'):
+        if product is None or action not in ('open', 'launch', 'updates', 'remove'):
             return
         raw = request.get('exe', '')
         if raw:
@@ -2621,12 +2673,20 @@ class Hub(QMainWindow):
             self.save_state()
             self.refresh_product_states()
             self.refresh_library()
-        self.restore_window()
-        self.navigate(2, False)
+        background = request.get('background') is True and product['id'] == 'control' and action == 'launch'
+        if not background:
+            self.restore_window()
+            self.navigate(2, False)
         if action == 'launch':
-            self.launch_product(product)
+            if background:
+                self.launch_product(product, background=True)
+                self.ensure_ecosystem_tray()
+            else:
+                self.launch_product(product)
         elif action == 'updates':
             self.check_updates(include_hub=False)
+        elif action == 'remove':
+            self.confirm_remove(product)
 
     def restore_window(self):
         was_closing = self.closing
@@ -2647,11 +2707,13 @@ class Hub(QMainWindow):
 def main():
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument('--product', choices=('cube', 'disk'))
-    parser.add_argument('--action', choices=('open', 'launch', 'updates'), default='open')
+    parser.add_argument('--product', choices=('cube', 'disk', 'control'))
+    parser.add_argument('--action', choices=('open', 'launch', 'updates', 'remove'), default='open')
     parser.add_argument('--product-exe', default='')
+    parser.add_argument('--background', action='store_true')
     args, _ = parser.parse_known_args()
-    request = {'product': args.product, 'action': args.action, 'exe': args.product_exe}
+    background_start = args.background and args.product == 'control' and args.action == 'launch'
+    request = {'product': args.product, 'action': args.action, 'exe': args.product_exe, 'background': background_start}
     configure_display()
     app = QApplication(sys.argv)
     app.setApplicationName("Enigma Hub")
@@ -2691,7 +2753,8 @@ def main():
                     return
                 try:
                     incoming = json.loads(buffer.decode('utf-8')) if buffer != b'activate' else {}
-                    window.restore_window()
+                    if not isinstance(incoming, dict) or not (incoming.get('background') is True and incoming.get('product') == 'control' and incoming.get('action') == 'launch'):
+                        window.restore_window()
                     window.ecosystem_request(incoming)
                 except (ValueError, OSError, TypeError):
                     pass
@@ -2708,19 +2771,20 @@ def main():
     motion = window.state.get("motion", True)
     intro = StartupIntro(Hub.lang, motion)
     center_on_screen(intro, screen)
-    if window.state["intro"]:
+    if window.state["intro"] and not background_start:
         intro.show()
 
     def open_window():
-        window.show()
-        center_on_screen(window, screen)
+        if not background_start:
+            window.show()
+            center_on_screen(window, screen)
         intro.close()
         if motion:
             window.fade_page(window.stack.currentWidget())
         if args.product:
             window.ecosystem_request(request)
 
-    QTimer.singleShot((1900 if motion else 450) if window.state["intro"] else 0, open_window)
+    QTimer.singleShot((1900 if motion else 450) if window.state["intro"] and not background_start else 0, open_window)
     return app.exec_()
 
 

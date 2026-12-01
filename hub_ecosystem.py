@@ -11,7 +11,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
-def installed_hub_ready():
+def installed_hub_ready(minimum=(1, 3, 0, 0)):
     """Products must be able to find a supported installed Hub after setup exits."""
     from pathlib import Path
     from hub_products import executable_version, version_key
@@ -23,21 +23,31 @@ def installed_hub_ready():
         marker = json.loads((folder / '.enigma-hub-install.json').read_text(encoding='utf-8'))
         exe = folder / 'EnigmaHub.exe'
         return (marker.get('product') == 'Enigma Hub' and
-                version_key(marker.get('version')) >= (1, 3, 0, 0) and exe.is_file() and
-                version_key(executable_version(exe)) >= (1, 3, 0, 0))
+                version_key(marker.get('version')) >= minimum and exe.is_file() and
+                version_key(executable_version(exe)) >= minimum)
     except (ImportError, OSError, ValueError, TypeError, AttributeError):
         return False
 
 
 def running_product(executable):
     """Exact-path process check, including products started before this Hub."""
+    import os
+    target = os.path.normcase(os.path.abspath(executable))
+    return bool(_running_match(lambda path: os.path.normcase(os.path.abspath(path)) == target))
+
+
+def running_executable(name):
+    import os
+    return _running_match(lambda path: os.path.basename(path).casefold() == name.casefold())
+
+
+def _running_match(matches):
     import ctypes
     from ctypes import wintypes
     import os
     import sys
     if sys.platform != 'win32':
         return False
-    target = os.path.normcase(os.path.abspath(executable))
     kernel = ctypes.WinDLL('kernel32', use_last_error=True)
     psapi = ctypes.WinDLL('psapi', use_last_error=True)
     kernel.OpenProcess.restype = wintypes.HANDLE
@@ -57,8 +67,8 @@ def running_product(executable):
             size = wintypes.DWORD(32768)
             path = ctypes.create_unicode_buffer(size.value)
             if kernel.QueryFullProcessImageNameW(handle, 0, path, ctypes.byref(size)):
-                if os.path.normcase(os.path.abspath(path.value)) == target:
-                    return True
+                if matches(path.value):
+                    return path.value
         finally:
             kernel.CloseHandle(handle)
     return False
@@ -95,7 +105,7 @@ class LaunchBroker:
         self.thread.start()
 
     def issue(self, product):
-        if product not in ('cube', 'disk'):
+        if product not in ('cube', 'disk', 'control'):
             raise ValueError('Unknown product')
         token = secrets.token_urlsafe(32)
         with self._lock:

@@ -1,6 +1,10 @@
 # Enigma ecosystem protocol 1
 
-Release set: Hub 1.3.0, Cube 3.3.0, Disk 2.1.0. Deploy Hub first.
+Current additions: Hub 1.4.0 and Control 4.1.0. Deploy Hub first. Cube and Disk retain their existing protocol.
+
+Control uses the same one-use launch handshake with product id `control`, requires Hub 1.4+, and routes Windows `--background` startup through a hidden Hub. Foreground activation still restores the existing Hub window. The Control about page opens Hub's update management. Closing Hub never interrupts Control; closing Control's window leaves it in its tray. Hub refuses replacement while Control is running.
+
+Control ZIP updates are staged and rolled back on failure. `.enigma-control-install.json` records every owned file and its SHA-256. Verify checks the whole installed package, and uninstall stages owned files before deleting them, rolling back if a file is locked. Package paths reject traversal, Windows aliases, alternate streams, case collisions and symlinks/junctions. Local data in `%LOCALAPPDATA%/EnigmaControl` is never part of the install manifest. User-provided FFmpeg remains unowned and is preserved. The per-user Apps registration routes removal back through Hub; enabled legacy Control autostart is migrated to the managed executable and can be rolled back if installation fails.
 
 ## Launch
 

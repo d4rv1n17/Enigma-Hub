@@ -4,6 +4,47 @@ from functools import lru_cache
 import os
 from pathlib import Path
 import re
+import time
+
+
+@lru_cache(maxsize=2)
+def _control_process_folder(period):
+    from hub_ecosystem import running_executable
+    try:
+        executable = running_executable('EnigmaControl.exe')
+        return Path(executable).parent if executable else None
+    except OSError:
+        return None
+
+
+def registry_name(product):
+    return product.get('uninstall_key') or {'cube': 'EnigmaCube', 'disk': 'EnigmaDisk', 'control': 'EnigmaControl'}[product['id']]
+
+
+def registered_folder(product):
+    try:
+        import winreg
+        key = r'Software\Microsoft\Windows\CurrentVersion\Uninstall' + '\\' + registry_name(product)
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
+            folder = Path(winreg.QueryValueEx(handle, 'InstallLocation')[0])
+        if (folder / product['exe']).is_file():
+            return folder
+    except (ImportError, OSError, TypeError, ValueError):
+        pass
+    if product['id'] == 'control':
+        try:
+            import winreg
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, r'Software\Microsoft\Windows\CurrentVersion\Run') as handle:
+                command = winreg.QueryValueEx(handle, 'EnigmaControl')[0]
+            # Windows autostart writes a quoted executable followed by --background.
+            match = re.fullmatch(r'"([^"\r\n]+)"(?:\s+--background)?', command.strip())
+            exe = Path(match[1]) if match else None
+            if exe and exe.is_absolute() and exe.name.casefold() == product['exe'].casefold() and exe.is_file():
+                return exe.parent
+        except (ImportError, OSError, TypeError, ValueError):
+            pass
+        return _control_process_folder(int(time.monotonic() // 10))
+    return None
 
 
 def version_key(value):
@@ -17,7 +58,7 @@ def version_key(value):
 def registered_version(product, folder):
     try:
         import winreg
-        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall" + "\\" + ("EnigmaCube" if product["id"] == "cube" else "EnigmaDisk")
+        key = r"Software\Microsoft\Windows\CurrentVersion\Uninstall" + "\\" + registry_name(product)
         with winreg.OpenKey(winreg.HKEY_CURRENT_USER, key) as handle:
             location = winreg.QueryValueEx(handle, "InstallLocation")[0]
             version = str(winreg.QueryValueEx(handle, "DisplayVersion")[0])

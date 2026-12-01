@@ -1,4 +1,17 @@
-# Enigma Hub 1.3.2 taskbar launch verification
+# Enigma Hub 1.4.0 / Control 4.1.0 verification
+
+Date: 2026-12-02.
+
+- 85 Hub tests and 11 Control checks passed locally; the real Python/C# claim protocol accepted Control and rejected replay/wrong-product claims.
+
+- Control is a third catalog/library product with localized metadata, original product logo, dedicated artwork, English/Russian guides, release news and ordinary Hub installation/update controls.
+- Control packages use staged ZIP installation, rollback, complete file hashes and ownership-based removal. Tests cover replacement/registration failures, corrupt files, unsafe paths, alias/case collisions, missing assets, portable adoption, and preservation of personal files and optional FFmpeg.
+- Hub detects Control through its uninstall entry, a quoted Windows startup command or the running portable process. Launching another installed copy while an old portable copy is still running produces guidance instead of activating the wrong version.
+- The actual Hub entry point was tested with background Control startup: neither the main window nor intro appeared, and normal second-instance activation restored the window.
+- The C# client accepted a live Python Hub ticket and rejected replay and Cube tickets. Control storage checks passed for recovery, preserved damaged files, locked settings and null scenario names. Source builds succeeded.
+- FFmpeg is deliberately not bundled; video/replay needs a separately provided local engine. Captures, preferences, recordings and encrypted history remain in the existing data directory. A running user Control instance was left untouched.
+
+## Previous 1.3.2 taskbar launch verification
 
 Date: 2026-11-22.
 

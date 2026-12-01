@@ -133,6 +133,23 @@ class HubRoutingTests(unittest.TestCase):
             self.window.ecosystem_request(dict(product='disk', action='launch', exe=str(executable)))
             launch.assert_not_called()
 
+    def test_control_background_request_never_restores_or_navigates_hub(self):
+        with patch.object(self.window, 'launch_product') as launch, patch.object(self.window, 'restore_window') as restore, \
+                patch.object(self.window, 'navigate') as navigate, patch.object(self.window, 'ensure_ecosystem_tray'):
+            self.window.ecosystem_request(dict(product='control', action='launch', background=True))
+            launch.assert_called_once_with(self.hub.PRODUCTS[2], background=True)
+            restore.assert_not_called()
+            navigate.assert_not_called()
+
+    def test_control_update_requires_new_hub_before_download(self):
+        with patch.object(sys, 'frozen', True, create=True), \
+                patch.object(self.hub, 'installed_hub_ready', return_value=False) as ready, \
+                patch.object(self.window, 'notify') as notify, patch.object(self.hub, 'ProductWorker') as worker:
+            self.window.start_task(self.hub.PRODUCTS[2], 'install')
+            ready.assert_called_once_with((1, 4, 0, 0))
+            self.assertIn('1.4.0', notify.call_args.args[1])
+            worker.assert_not_called()
+
     def test_unregistered_packaged_hub_blocks_install_before_creating_worker(self):
         with patch.object(sys, 'frozen', True, create=True), \
                 patch.object(self.hub, 'installed_hub_ready', return_value=False), \
