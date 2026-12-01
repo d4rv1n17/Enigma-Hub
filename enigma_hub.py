@@ -1315,7 +1315,7 @@ class Hub(QMainWindow):
             stats.addWidget(panel, 1)
         box.addLayout(stats)
         section=self.adaptive_row(880); section.addWidget(QLabel(tr("featured"),objectName="section")); section.addStretch(); all_btn=QPushButton(tr("view")); all_btn.clicked.connect(lambda:self.navigate(1)); section.addWidget(all_btn); box.addLayout(section)
-        cards = self.adaptive_row(945)
+        cards = self.adaptive_row(1260)
         for p in PRODUCTS: self.add_product_card(cards,p,compact=True)
         box.addLayout(cards)
         box.addStretch()
