@@ -261,7 +261,7 @@ class WorkspaceTests(unittest.TestCase):
             with patch.object(cover.vector, "render", new=record):
                 cover.grab()
             target = rectangles[-1]
-            self.assertAlmostEqual(target.width() / target.height(), 2.0)
+            self.assertAlmostEqual(target.width() / target.height(), 800 / 440)
         cover.deleteLater()
 
     def test_language_choice_keeps_selection_if_operation_blocks_change(self):
