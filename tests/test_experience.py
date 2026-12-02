@@ -62,6 +62,19 @@ class WorkspaceTests(unittest.TestCase):
         APP.processEvents()
         self.assertEqual(sum(grid.count() for grid in self.window.catalog_grids), len(hub.PRODUCTS) + len(hub.GAMES))
 
+    def test_about_language_and_product_navigation_have_distinct_selection(self):
+        self.window.nav_about.click()
+        self.assertEqual(self.window.stack.currentIndex(), 5)
+        self.assertEqual(self.window.nav_about.objectName(), 'navactive')
+        self.assertEqual(self.window.nav_buttons[1].objectName(), 'nav')
+        self.window.change_language('ru')
+        self.assertEqual(self.window.stack.currentIndex(), 5)
+        self.assertEqual(self.window.nav_about.text(), 'О приложении')
+        self.window.show_product_detail(hub.PRODUCTS[2])
+        self.assertGreaterEqual(self.window.stack.currentIndex(), 6)
+        self.assertEqual(self.window.nav_buttons[1].objectName(), 'navactive')
+        self.assertEqual(self.window.nav_about.objectName(), 'nav')
+
     def test_vector_assets_and_icons_render_at_large_resolution(self):
         image = self.window.asset_image("hub-fold-koulen.png", 162)
         self.assertTrue(image.renderer.isValid())
@@ -80,7 +93,7 @@ class WorkspaceTests(unittest.TestCase):
     def test_language_changes_in_place_across_all_pages(self):
         for code in ("ru", "ro", "de", "es", "fr", "en"):
             self.window.change_language(code)
-            for index in range(5):
+            for index in range(6):
                 self.window.navigate(index, False)
                 for width in (820, 1040, 1440):
                     self.window.resize(width, 680)

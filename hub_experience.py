@@ -51,6 +51,14 @@ def copy(key, language):
 
 COPY['preview_intro'] = ('Preview intro', 'Посмотреть интро', 'Previzualizează intro', 'Intro ansehen', 'Ver introducción', 'Voir l’introduction')
 COPY['quick_find'] = ('Search', 'Поиск', 'Caută', 'Suchen', 'Buscar', 'Rechercher')
+COPY['about_nav'] = ('About', 'О приложении', 'Despre', 'Über', 'Acerca de', 'À propos')
+COPY['about_intro'] = ('Your Enigma workspace.', 'Твоё пространство Enigma.', 'Spațiul tău Enigma.', 'Dein Enigma-Arbeitsbereich.', 'Tu espacio Enigma.', 'Votre espace Enigma.')
+COPY['about_body'] = ('One place for Enigma apps and your games. Discover products, launch installed apps and keep your workspace up to date.', 'Одно место для приложений Enigma и твоих игр. Открывай продукты, запускай установленные приложения и управляй обновлениями.', 'Un singur loc pentru aplicațiile Enigma și jocurile tale. Descoperă produse, pornește aplicații și gestionează actualizările.', 'Ein Ort für Enigma-Apps und deine Spiele. Entdecke Produkte, starte installierte Apps und verwalte Updates.', 'Un lugar para las aplicaciones Enigma y tus juegos. Descubre productos, inicia aplicaciones y gestiona actualizaciones.', 'Un espace pour les applications Enigma et vos jeux. Découvrez les produits, lancez vos applications et gérez les mises à jour.')
+COPY['ecosystem'] = ('The Enigma ecosystem', 'Экосистема Enigma', 'Ecosistemul Enigma', 'Das Enigma-Ökosystem', 'El ecosistema Enigma', 'L’écosystème Enigma')
+COPY['project_source'] = ('Source code', 'Исходный код', 'Cod sursă', 'Quellcode', 'Código fuente', 'Code source')
+COPY['release_history'] = ('Release history', 'История версий', 'Istoricul versiunilor', 'Versionsverlauf', 'Historial de versiones', 'Historique des versions')
+COPY['components'] = ('Built with', 'Технологии', 'Tehnologii', 'Technologien', 'Tecnologías', 'Technologies')
+COPY['offline_note'] = ('Installed apps work offline. Closing Hub does not stop your work. Updates are verified before installation.', 'Установленные приложения работают без интернета. Закрытие Hub не прерывает их работу. Обновления проверяются перед установкой.', 'Aplicațiile instalate funcționează offline. Închiderea Hub nu le oprește. Actualizările sunt verificate înainte de instalare.', 'Installierte Apps funktionieren offline. Das Schließen von Hub beendet sie nicht. Updates werden vor der Installation geprüft.', 'Las aplicaciones instaladas funcionan sin conexión. Cerrar Hub no las detiene. Las actualizaciones se verifican antes de instalarlas.', 'Les applications installées fonctionnent hors ligne. Fermer Hub ne les arrête pas. Les mises à jour sont vérifiées avant installation.')
 
 PREMIUM_STYLE = """
 QMainWindow, QWidget#root, QWidget#page, QStackedWidget { background: #121111; color: #F0EFED; }

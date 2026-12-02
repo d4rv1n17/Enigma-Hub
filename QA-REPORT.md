@@ -1,4 +1,14 @@
-# Enigma Hub 1.5.0 interface verification
+# Enigma Hub 1.6.0 brand, About and intro verification
+
+Date: 2026-12-02.
+
+- Qt 5 enumerates the Windows Display Semibold face as `Segoe UI Variable Display Semib`. The wordmark now selects that actual face and uses 17 logical pixels, matching Control's sidebar; its intro uses 38 pixels. The regular family's nearest DemiBold match is no longer used.
+- The home SVG embeds the original Cube, Disk and Control PNG logos with the `xlink` namespace Qt 5 supports. Rendered the finished artwork to verify that all three appear.
+- About is a separate sixth page with localized content, version, product details, website, release history, source and support links. Language changes retain About; product details still select Discover. Layout checks now include About in all six languages at 820/1040/1440 pixels.
+- The 3.4-second intro adds shaded faces, a restrained light sweep and orbit, tracked studio caption and a whole-overlay fade. Escape/skip, reduced motion, focus containment, precise timing and hidden background startup are retained.
+- Rendered home, About and intro; fixed About's stale horizontal size hint during language/width changes.
+
+## Previous 1.5.0 interface verification
 
 Date: 2026-12-02.
 

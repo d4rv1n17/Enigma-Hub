@@ -876,7 +876,7 @@ class Hub(QMainWindow):
         self.library_filter = "all"
         self.library_sort = "recent"
         self.build_shell()
-        self.pages = [self.page_home(), self.page_catalog(), self.page_library(), self.page_news(), self.page_settings()]
+        self.pages = [self.page_home(), self.page_catalog(), self.page_library(), self.page_news(), self.page_settings(), self.page_about()]
         for page in self.pages: self.stack.addWidget(page)
         self.install_shortcuts()
         self.navigate(0, animate=False)
@@ -933,7 +933,7 @@ class Hub(QMainWindow):
 
     def install_shortcuts(self):
         self.keyboard_shortcuts = []
-        for index in range(5):
+        for index in range(6):
             shortcut = QShortcut("Ctrl+" + str(index + 1), self)
             shortcut.activated.connect(lambda i=index: self.navigate(i))
             self.keyboard_shortcuts.append(shortcut)
@@ -1126,6 +1126,10 @@ class Hub(QMainWindow):
         sl.addWidget(self.copy_label("ENIGMA HUB  /  " + HUB_VERSION, "railVersion"))
         sl.addWidget(QFrame(objectName="railDivider")); self.nav_settings=QPushButton(tr("settings")); self.nav_settings.clicked.connect(lambda:self.navigate(4)); sl.addWidget(self.nav_settings)
         self.style_rail_button(self.nav_settings)
+        self.nav_about = QPushButton(self.wc('about_nav'))
+        self.nav_about.clicked.connect(lambda: self.navigate(5))
+        self.style_rail_button(self.nav_about)
+        sl.addWidget(self.nav_about)
         shell.addWidget(side)
         right=QVBoxLayout(); right.setContentsMargins(0,0,0,0); right.setSpacing(0)
         top=QFrame(objectName="topbar"); tl=QHBoxLayout(top); tl.setContentsMargins(28,13,28,13); self.top_title = QLabel(objectName="topTitle"); tl.addWidget(self.top_title); tl.addStretch()
@@ -1646,6 +1650,53 @@ class Hub(QMainWindow):
             button.setChecked(i == index)
             section.setVisible(i == index)
 
+    def page_about(self):
+        page, box = self.page_base('ENIGMA STUDIO', tr('about'), self.wc('about_intro'))
+        page.setSizePolicy(QSizePolicy.Ignored, QSizePolicy.Preferred)
+        hero = QFrame(objectName='hero')
+        content = QVBoxLayout(hero)
+        content.setContentsMargins(24, 24, 24, 24)
+        content.setSpacing(14)
+        content.addWidget(BrandLockup())
+        content.addWidget(self.copy_label('Enigma Hub  /  ' + HUB_VERSION, 'eyebrow'))
+        content.addWidget(self.copy_label(self.wc('about_body'), 'subtitle'))
+        links = self.adaptive_row(1100)
+        for title, icon, url in ((tr('open_site'), 'external', 'https://enigmastudioo.com'),
+                                 (self.wc('release_history'), 'updates', 'https://github.com/d4rv1n17/Enigma-Hub/releases'),
+                                 (self.wc('project_source'), 'info', 'https://github.com/d4rv1n17/Enigma-Hub')):
+            link = QPushButton(title, objectName='secondary')
+            link.setIcon(ui_icon(icon))
+            link.clicked.connect(lambda checked=False, value=url: webbrowser.open(value))
+            links.addWidget(link)
+        content.addLayout(links)
+        box.addWidget(hero)
+        panel, content = self.section_panel(self.wc('ecosystem'), 'catalog')
+        for product in PRODUCTS:
+            row = QHBoxLayout()
+            row.setSpacing(14)
+            row.addWidget(self.asset_image(product['id'] + '.png', 36))
+            description = QVBoxLayout()
+            description.addWidget(self.copy_label(product['name'], 'settingTitle'))
+            description.addWidget(self.copy_label(meta(product)[0], 'body'))
+            row.addLayout(description, 1)
+            more = QPushButton(tr('details'), objectName='secondary')
+            more.clicked.connect(lambda checked=False, p=product: self.show_product_detail(p))
+            row.addWidget(more)
+            content.addLayout(row)
+        box.addWidget(panel)
+        panel, content = self.section_panel(tr('about'), 'shield')
+        content.addWidget(self.copy_label(self.wc('offline_note'), 'body'))
+        content.addWidget(self.copy_label(tr('external'), 'body'))
+        content.addWidget(self.copy_label(self.wc('components') + '  ·  Python / PyQt5 / Qt 5', 'muted'))
+        content.addWidget(self.copy_label('Enigma Studio  ·  Windows 10 / 11', 'muted'))
+        help_button = QPushButton(tr('support_email'), objectName='secondary')
+        help_button.setIcon(ui_icon('support'))
+        help_button.clicked.connect(lambda: webbrowser.open('https://github.com/d4rv1n17/Enigma-Hub/issues/new'))
+        content.addWidget(help_button, 0, Qt.AlignLeft)
+        box.addWidget(panel)
+        box.addStretch()
+        return self.scroll(page)
+
     def clear_downloads(self):
         if self.product_busy():
             self.status_message(tr("running"))
@@ -1920,11 +1971,11 @@ class Hub(QMainWindow):
             outgoing = self.stack.grab()
         self.stack.setCurrentIndex(index)
         self.stack.setFocus(Qt.OtherFocusReason)
-        sections = ("overview", "catalog", "library", "news", "settings")
+        sections = ("overview", "catalog", "library", "news", "settings", "about")
         self.top_title.setText(tr(sections[index if index < len(sections) else 1]))
-        buttons = self.nav_buttons + [self.nav_settings]
-        for i, (button, icon) in enumerate(zip(buttons, ("home", "catalog", "library", "news", "settings"))):
-            active = i == index or (index >= 5 and i == 1)
+        buttons = self.nav_buttons + [self.nav_settings, self.nav_about]
+        for i, (button, icon) in enumerate(zip(buttons, ("home", "catalog", "library", "news", "settings", "info"))):
+            active = i == index or (index >= len(self.pages) and i == 1)
             button.setObjectName("navactive" if active else "nav")
             button.setIcon(ui_icon(icon, "#F4CC0C" if active else "#BCBCBC"))
             button.style().unpolish(button)
@@ -1943,7 +1994,7 @@ class Hub(QMainWindow):
         if self.product_busy():
             self.status_message(tr("running"))
             return False
-        index = min(self.stack.currentIndex(), 4)
+        index = self.stack.currentIndex() if self.stack.currentIndex() < len(self.pages) else 1
         self.stop_page_animation()
         old = self.takeCentralWidget()
         self.state["lang"] = code
@@ -1956,7 +2007,7 @@ class Hub(QMainWindow):
         self.catalog_selection = None
         self.library_query, self.library_filter, self.library_sort = "", "all", "recent"
         self.build_shell()
-        self.pages = [self.page_home(), self.page_catalog(), self.page_library(), self.page_news(), self.page_settings()]
+        self.pages = [self.page_home(), self.page_catalog(), self.page_library(), self.page_news(), self.page_settings(), self.page_about()]
         for page in self.pages:
             self.stack.addWidget(page)
         self.navigate(index, animate=False)
