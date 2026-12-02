@@ -1,4 +1,14 @@
-# Enigma Hub 1.4.0 / Control 4.1.0 verification
+# Enigma Hub 1.5.0 interface verification
+
+Date: 2026-12-02.
+
+- Uses Control's Segoe UI Variable Display family for the live vector/text brand and headings; the installer uses the same brand component.
+- One restrained graphite, warm gray, white and #F4CC0C palette covers navigation, cards, library, settings, dialogs, menus and transfers. Home has compact recent launchers and product rows; catalog tiles reflow to one, two or three columns.
+- The startup overlay assembles three cube faces, reveals the wordmark and fades out in 3.02 seconds. It can be skipped with a button or Escape, follows window resizing, respects reduced motion and can be previewed from settings. Control background startup retains its hidden behavior.
+- The local activation timeout is owned by its socket; deleting a finished socket cancels its timeout instead of invoking a deleted Qt object.
+- Rendered home, catalog, library, settings and intro at 1120×760. Layout checks include all six languages at 820/1040/1440 pixels; intro checks cover resize, keyboard cancellation, one-time completion and reduced motion.
+
+## Previous 1.4.0 / Control 4.1.0 verification
 
 Date: 2026-12-02.
 

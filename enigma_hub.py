@@ -25,6 +25,7 @@ import hub_control
 from hub_games import find_installed_game, valid_web_url
 from hub_ecosystem import LaunchBroker, running_product, running_executable, installed_hub_ready
 from hub_windows import set_process_identity, set_shortcut_identity
+from hub_visuals import BrandLockup, StartupIntro, ProductGrid
 
 from PyQt5.QtCore import Qt, QRectF, QSize, QThread, QTimer, QElapsedTimer, QVariantAnimation, QPropertyAnimation, QEasingCurve, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFont, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPainterPath, QPixmap, QTextDocument
@@ -772,57 +773,6 @@ class PageTransition(QWidget):
             painter.drawPixmap(-int(self.phase * 24), 0, self.outgoing)
 
 
-class StartupIntro(QWidget):
-    def __init__(self, language, motion):
-        super().__init__(None, Qt.SplashScreen | Qt.FramelessWindowHint)
-        self.setFixedSize(480, 266)
-        self.setAttribute(Qt.WA_OpaquePaintEvent)
-        self.setAccessibleName("Enigma Hub")
-        self.slogan = SLOGANS[language]
-        self.brand = QPixmap(str(ROOT / "assets" / "hub-fold-koulen.png"))
-        self.phase = 0.0 if motion else 1.0
-        self.reveal = QVariantAnimation(self)
-        self.reveal.setDuration(1560)
-        self.reveal.setStartValue(0.0)
-        self.reveal.setEndValue(1.0)
-        self.reveal.valueChanged.connect(self.advance)
-        if motion:
-            self.reveal.start()
-
-    def advance(self, phase):
-        self.phase = phase
-        self.update()
-
-    def paintEvent(self, event):
-        painter = QPainter(self)
-        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
-        rect = QRectF(self.rect())
-        gradient = QLinearGradient(rect.topLeft(), rect.bottomRight())
-        gradient.setColorAt(0, QColor("#28251A"))
-        gradient.setColorAt(0.55, QColor("#171717"))
-        gradient.setColorAt(1, QColor("#101010"))
-        painter.fillRect(rect, gradient)
-        painter.setPen(QColor("#34332D"))
-        for x in range(0, self.width(), 24):
-            painter.drawLine(x, 0, x, self.height())
-        painter.fillRect(0, 0, self.width(), 2, QColor("#F4CC0C"))
-
-        reveal = min(1.0, self.phase * 2.6)
-        reveal = 1.0 - (1.0 - reveal) ** 3
-        painter.setOpacity(reveal)
-        width = 306.0
-        height = width * self.brand.height() / max(1, self.brand.width())
-        logo_box = QRectF((self.width() - width) / 2, 78 + 13 * (1 - reveal), width, height)
-        painter.drawPixmap(logo_box, self.brand, QRectF(self.brand.rect()))
-        painter.setOpacity(min(1.0, max(0.0, (self.phase - 0.12) * 3.7)))
-        painter.setFont(QFont("Segoe UI", 11))
-        painter.setPen(QColor("#E0E0E0"))
-        painter.drawText(QRectF(31, 155, 418, 52), Qt.AlignCenter | Qt.TextWordWrap, self.slogan)
-        painter.setOpacity(1.0)
-        painter.fillRect(32, 230, 416, 2, QColor("#333333"))
-        painter.fillRect(QRectF(32, 230, 416 * self.phase, 2), QColor("#F4CC0C"))
-
-
 class Cover(QWidget):
     """Cropped cover art with a short hover zoom that does not change the layout."""
 
@@ -1140,14 +1090,20 @@ class Hub(QMainWindow):
 
     def build_shell(self):
         root = QWidget(objectName="root"); shell = QHBoxLayout(root); shell.setContentsMargins(0,0,0,0); shell.setSpacing(0)
-        side = QFrame(objectName="sidebar"); side.setFixedWidth(208); sl = QVBoxLayout(side); sl.setContentsMargins(14,26,14,18); sl.setSpacing(6)
+        side = QFrame(objectName="sidebar"); side.setFixedWidth(208); sl = QVBoxLayout(side); sl.setContentsMargins(14,20,14,18); sl.setSpacing(5)
         brand_row = QHBoxLayout()
-        brand = self.asset_image("hub-fold-koulen.png", 176)
+        brand = BrandLockup()
         brand.setAccessibleName("Enigma Hub")
         brand_row.addWidget(brand)
         brand_row.addStretch()
         sl.addLayout(brand_row)
-        sl.addSpacing(16)
+        sl.addSpacing(10)
+        find = QPushButton(self.wc('quick_find') + '   Ctrl+K', objectName='railSearch')
+        find.setIcon(ui_icon('search'))
+        find.setCursor(Qt.PointingHandCursor)
+        find.clicked.connect(self.focus_search)
+        sl.addWidget(find)
+        sl.addSpacing(8)
         sl.addWidget(QFrame(objectName="railDivider"))
         sl.addSpacing(10)
         sl.addWidget(self.copy_label(self.wc("workspace"), "eyebrow"))
@@ -1248,7 +1204,54 @@ class Hub(QMainWindow):
     def asset_image(filename, size):
         return Artwork(filename, size)
 
+    def preview_intro(self, on_finished=None):
+        if self.startup_intro_active():
+            return
+        intro = StartupIntro(Hub.lang, self.state.get('motion', True), self)
+        self.startup_intro = intro
+        def completed():
+            self.startup_intro = None
+            self.stack.setFocus(Qt.OtherFocusReason)
+            if callable(on_finished):
+                on_finished()
+        intro.finished.connect(completed)
+        intro.show()
+
+    def startup_intro_active(self):
+        return getattr(self, 'startup_intro', None) is not None
+
+    def add_home_product(self, layout, product):
+        frame = QFrame(objectName='homeProduct')
+        row = QHBoxLayout(frame)
+        row.setContentsMargins(16, 15, 16, 15)
+        row.setSpacing(16)
+        image = Cover(product['id'] + '-surface.svg', 82, product['id'] + '.png')
+        image.setFixedWidth(106)
+        row.addWidget(image)
+        content = QVBoxLayout()
+        content.setSpacing(5)
+        content.addWidget(self.copy_label(product['name'], 'productTitle'))
+        content.addWidget(self.copy_label(meta(product)[0], 'body'))
+        version = self.copy_label('', 'muted')
+        content.addWidget(version)
+        row.addLayout(content, 1)
+        actions = QVBoxLayout()
+        main = QPushButton(tr('launch') if self.is_installed(product) else tr('install'), objectName='primary')
+        main.setIcon(ui_icon('play' if self.is_installed(product) else 'download', '#171717'))
+        main.clicked.connect(lambda checked=False, p=product: self.primary_product_action(p))
+        actions.addWidget(main)
+        detail = QPushButton(tr('details'), objectName='quiet')
+        detail.setIcon(ui_icon('external'))
+        detail.clicked.connect(lambda checked=False, p=product: self.show_product_detail(p))
+        actions.addWidget(detail)
+        row.addLayout(actions)
+        self.product_cards = getattr(self, 'product_cards', {})
+        self.product_cards.setdefault(product['id'], []).append((main, version))
+        layout.addWidget(frame)
+
     def add_product_card(self, layout, product, compact=False):
+        if compact:
+            return self.add_home_product(layout, product)
         frame=QFrame(objectName="card"); frame.setMinimumWidth(245); box=QVBoxLayout(frame); box.setContentsMargins(16,16,16,16); box.setSpacing(12)
         box.addWidget(Cover(product["id"] + "-surface.svg", 110 if compact else 150, product["id"] + ".png"))
         row=QHBoxLayout(); row.addStretch(); state=QLabel("",objectName="muted"); self.product_badges=getattr(self,"product_badges",{}); self.product_badges.setdefault(product["id"], []).append(state); row.addWidget(state); box.addLayout(row)
@@ -1272,7 +1275,7 @@ class Hub(QMainWindow):
         box.setSpacing(14)
         hero = QFrame(objectName="hero")
         hb = self.adaptive_row(950, hero)
-        hb.setContentsMargins(21, 17, 21, 17)
+        hb.setContentsMargins(24, 22, 24, 22)
         left = QVBoxLayout()
         left.addWidget(self.copy_label("ENIGMA STUDIO", "eyebrow"))
         left.addWidget(self.copy_label(SLOGANS[Hub.lang], "heroTitle"))
@@ -1290,32 +1293,21 @@ class Hub(QMainWindow):
         actions.addStretch()
         left.addLayout(actions)
         hb.addLayout(left, 3)
-        art = Cover("hub-universe.svg", 180)
+        art = Cover("hub-universe.svg", 166)
         hb.addWidget(art, 2)
         box.addWidget(hero)
         self.home_recent_panel = QFrame(objectName="sectionPanel")
         recent_content = QVBoxLayout(self.home_recent_panel)
         recent_content.setContentsMargins(16, 14, 16, 14)
         recent_content.addWidget(self.copy_label(self.wc("continue"), "section"))
-        self.home_recent = QVBoxLayout()
+        self.home_recent = self.adaptive_row(1000)
         recent_content.addLayout(self.home_recent)
         self.home_recent_signature = None
         self.home_recent_panel.hide()
         box.addWidget(self.home_recent_panel)
-        stats = self.adaptive_row(900)
-        for icon, title, value in (("catalog", tr("apps"), str(len(PRODUCTS))), ("library", tr("games"), str(len(GAMES))), ("shield", tr("integrity_title"), "SHA-256")):
-            panel = QFrame(objectName="stat")
-            content = QHBoxLayout(panel)
-            content.setContentsMargins(14, 12, 14, 12)
-            content.addWidget(self.icon_label(icon, "#F4CC0C", 22))
-            copy = QVBoxLayout()
-            copy.addWidget(self.copy_label(value, "statValue"))
-            copy.addWidget(self.copy_label(title, "muted"))
-            content.addLayout(copy, 1)
-            stats.addWidget(panel, 1)
-        box.addLayout(stats)
-        section=self.adaptive_row(880); section.addWidget(QLabel(tr("featured"),objectName="section")); section.addStretch(); all_btn=QPushButton(tr("view")); all_btn.clicked.connect(lambda:self.navigate(1)); section.addWidget(all_btn); box.addLayout(section)
-        cards = self.adaptive_row(1260)
+        section=self.adaptive_row(880); section.addWidget(QLabel(tr("apps"),objectName="section")); section.addStretch(); all_btn=QPushButton(tr("view")); all_btn.clicked.connect(lambda:self.navigate(1)); section.addWidget(all_btn); box.addLayout(section)
+        cards = QVBoxLayout()
+        cards.setSpacing(10)
         for p in PRODUCTS: self.add_product_card(cards,p,compact=True)
         box.addLayout(cards)
         box.addStretch()
@@ -1355,7 +1347,7 @@ class Hub(QMainWindow):
             content.setContentsMargins(0, 6, 0, 0)
             content.setSpacing(13)
             content.addWidget(self.copy_label(tr(key), "section"))
-            cards = self.adaptive_row(1110 if key == "apps" else 1260)
+            cards = ProductGrid()
             for entry in entries:
                 add(cards, entry)
             content.addLayout(cards)
@@ -1569,6 +1561,11 @@ class Hub(QMainWindow):
             return toggle
         add_toggle(content, MOTION_LABELS[Hub.lang], self.wc("motion_note"), "motion")
         add_toggle(content, self.wc("intro_toggle"), self.wc("intro_note"), "intro")
+        preview = QPushButton(self.wc("preview_intro"), objectName="secondary")
+        preview.setIcon(ui_icon("play"))
+        preview.setAccessibleName(self.wc("preview_intro"))
+        preview.clicked.connect(self.preview_intro)
+        content.addWidget(preview, 0, Qt.AlignLeft)
         general.addWidget(panel)
         language, language_content = self.section_panel(tr("language"), "language")
         language_content.addWidget(self.copy_label(tr("language_note"), "body"))
@@ -1791,10 +1788,14 @@ class Hub(QMainWindow):
         self.home_recent_panel.setVisible(bool(entries))
         for item in entries:
             tile = QWidget()
-            row = QHBoxLayout(tile)
+            row = QVBoxLayout(tile)
             row.setContentsMargins(0, 5, 0, 5)
-            row.addWidget(self.asset_image(item["id"] + ".png", 32) if item in PRODUCTS else self.icon_label("play", "#F4CC0C", 28))
-            row.addWidget(self.copy_label(item["name"], "releaseName"), 1)
+            row.setSpacing(9)
+            identity = QHBoxLayout()
+            identity.setSpacing(9)
+            identity.addWidget(self.asset_image(item["id"] + ".png", 26) if item in PRODUCTS else self.icon_label("play", "#F4CC0C", 26))
+            identity.addWidget(self.copy_label(item["name"], "releaseName"), 1)
+            row.addLayout(identity)
             launch = QPushButton(tr("launch"), objectName="secondary")
             launch.setIcon(ui_icon("play", "#F4CC0C"))
             launch.clicked.connect(lambda checked=False, p=item: self.launch_product(p) if p in PRODUCTS else self.launch_game(p))
@@ -2689,6 +2690,9 @@ class Hub(QMainWindow):
             self.confirm_remove(product)
 
     def restore_window(self):
+        intro = getattr(self, "startup_intro", None)
+        if intro is not None:
+            intro.finish()
         was_closing = self.closing
         self.closing = False
         self.centralWidget().setEnabled(True)
@@ -2761,7 +2765,10 @@ def main():
                 connection.disconnectFromServer()
             connection.readyRead.connect(receive)
             connection.disconnected.connect(connection.deleteLater)
-            QTimer.singleShot(3000, connection.disconnectFromServer)
+            disconnect_timer = QTimer(connection)
+            disconnect_timer.setSingleShot(True)
+            disconnect_timer.timeout.connect(connection.disconnectFromServer)
+            disconnect_timer.start(3000)
             receive()
     server.newConnection.connect(activate_existing)
     available = screen.availableGeometry()
@@ -2769,22 +2776,18 @@ def main():
     dark_caption(window)
     center_on_screen(window, screen)
     motion = window.state.get("motion", True)
-    intro = StartupIntro(Hub.lang, motion)
-    center_on_screen(intro, screen)
-    if window.state["intro"] and not background_start:
-        intro.show()
+    if not background_start:
+        window.show()
+        center_on_screen(window, screen)
 
     def open_window():
-        if not background_start:
-            window.show()
-            center_on_screen(window, screen)
-        intro.close()
-        if motion:
-            window.fade_page(window.stack.currentWidget())
         if args.product:
             window.ecosystem_request(request)
 
-    QTimer.singleShot((1900 if motion else 450) if window.state["intro"] and not background_start else 0, open_window)
+    if window.state["intro"] and not background_start:
+        window.preview_intro(open_window)
+    else:
+        QTimer.singleShot(0, open_window)
     return app.exec_()
 
 

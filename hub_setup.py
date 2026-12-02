@@ -279,7 +279,8 @@ class Setup(QWidget):
         left = QVBoxLayout(brand)
         left.setContentsMargins(23, 26, 23, 24)
         left.setSpacing(18)
-        left.addWidget(Hub.asset_image("hub-fold-koulen.png", 204), 0, Qt.AlignLeft)
+        from hub_visuals import BrandLockup
+        left.addWidget(BrandLockup(), 0, Qt.AlignLeft)
         left.addStretch()
         left.addWidget(Cover("hub-universe.svg", 180))
         slogan = Hub.copy_label("One hub.\nMore to discover.", "setupTitle")
