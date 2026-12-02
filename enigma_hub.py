@@ -1316,6 +1316,7 @@ class Hub(QMainWindow):
     def page_catalog(self):
         page, box = self.page_base(self.wc("workspace"), tr("catalog"), self.wc("quick"))
         self.catalog_tiles = {}
+        self.catalog_grids = []
         self.catalog_search = QLineEdit()
         self.catalog_search.setPlaceholderText(self.wc("search") + "  Ctrl+K")
         self.catalog_search.setClearButtonEnabled(True)
@@ -1348,6 +1349,7 @@ class Hub(QMainWindow):
             content.setSpacing(13)
             content.addWidget(self.copy_label(tr(key), "section"))
             cards = ProductGrid()
+            self.catalog_grids.append(cards)
             for entry in entries:
                 add(cards, entry)
             content.addLayout(cards)
@@ -1388,6 +1390,9 @@ class Hub(QMainWindow):
             matches = query in " ".join((item["name"], *meta(item))).casefold()
             tile.setVisible(matches and selected)
             count += bool(matches and selected)
+        for grid in self.catalog_grids:
+            grid.invalidate()
+            grid.setGeometry(grid.geometry())
         if hasattr(self, "catalog_empty"):
             self.catalog_empty.setVisible(count == 0)
 

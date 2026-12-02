@@ -53,6 +53,15 @@ class WorkspaceTests(unittest.TestCase):
         self.assertFalse(dialog.windowFlags() & Qt.WindowContextHelpButtonHint)
         dialog.deleteLater()
 
+    def test_catalog_grid_restores_tiles_after_search_with_no_results(self):
+        self.window.navigate(1, False)
+        self.window.catalog_search.setText('no-such-enigma-product')
+        APP.processEvents()
+        self.assertEqual(sum(grid.count() for grid in self.window.catalog_grids), 0)
+        self.window.catalog_search.clear()
+        APP.processEvents()
+        self.assertEqual(sum(grid.count() for grid in self.window.catalog_grids), len(hub.PRODUCTS) + len(hub.GAMES))
+
     def test_vector_assets_and_icons_render_at_large_resolution(self):
         image = self.window.asset_image("hub-fold-koulen.png", 162)
         self.assertTrue(image.renderer.isValid())
