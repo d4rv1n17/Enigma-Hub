@@ -15,6 +15,9 @@ class DesktopTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder) / "Enigma's apps"
             root.mkdir()
+            # Runner TEMP may contain an 8.3 name (RUNNER~1), while WScript
+            # returns the long path. Compare the same canonical fixture path.
+            root = root.resolve()
             executable = root / 'EnigmaCube.exe'
             executable.write_bytes(b'fixture; never executed')
             def isolated_run(args, **kwargs):
