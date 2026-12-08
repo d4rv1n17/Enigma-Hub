@@ -6,6 +6,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import types
 import unittest
 from unittest.mock import patch, Mock
 from urllib.error import HTTPError
@@ -15,6 +16,18 @@ from hub_ecosystem import LaunchBroker, running_product
 
 
 class BrokerTests(unittest.TestCase):
+    def load_cube_client(self, path):
+        # Import the real sibling client in package context so its Store helper
+        # is exercised as well; no Qt application or Cube UI is imported.
+        name = '_enigma_cube_protocol_test'
+        package = types.ModuleType(name)
+        package.__path__ = [str(path.parent)]
+        with patch.dict(sys.modules, {name: package}):
+            spec = importlib.util.spec_from_file_location(name + '.hub_link', path)
+            module = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(module)
+        return module
+
     def setUp(self):
         self.broker = LaunchBroker()
 
@@ -50,9 +63,7 @@ class BrokerTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[2] / 'EnigmaCube/Enigma-Cube/enigma_timer/hub_link.py'
         if not path.is_file():
             self.skipTest('Sibling Cube repository is not present')
-        spec = importlib.util.spec_from_file_location('cube_hub_link', path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = self.load_cube_client(path)
         environment = self.broker.environment('cube')
         with patch.dict(os.environ, environment, clear=True):
             self.assertTrue(module.claim_launch())
@@ -64,9 +75,7 @@ class BrokerTests(unittest.TestCase):
         path = Path(__file__).resolve().parents[2] / 'EnigmaCube/Enigma-Cube/enigma_timer/hub_link.py'
         if not path.is_file():
             self.skipTest('Sibling Cube repository is not present')
-        spec = importlib.util.spec_from_file_location('cube_hub_link', path)
-        module = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(module)
+        module = self.load_cube_client(path)
         for endpoint in ('https://example.com/claim', 'http://127.0.0.1:80/claim?secret=1', 'http://user@127.0.0.1/claim'):
             with patch.dict(os.environ, ENIGMA_HUB_ENDPOINT=endpoint, ENIGMA_HUB_TICKET='secret'), patch.object(module, 'build_opener') as opener:
                 self.assertFalse(module.claim_launch())
@@ -141,6 +150,37 @@ class HubRoutingTests(unittest.TestCase):
             restore.assert_not_called()
             navigate.assert_not_called()
 
+    def test_all_direct_app_launches_leave_hub_hidden(self):
+        with patch.object(self.window, 'launch_product') as launch, patch.object(self.window, 'restore_window') as restore, patch.object(self.window, 'navigate') as navigate:
+            for product in self.hub.PRODUCTS:
+                self.window.ecosystem_request(dict(product=product['id'], action='launch'))
+            self.assertEqual(launch.call_count, 3)
+            restore.assert_not_called()
+            navigate.assert_not_called()
+
+    def test_close_and_finished_companion_keep_tray_and_broker_alive(self):
+        from PyQt5.QtGui import QCloseEvent
+        event = QCloseEvent()
+        with patch.object(self.hub.QSystemTrayIcon, 'isSystemTrayAvailable', return_value=True), patch.object(self.window, 'ensure_ecosystem_tray'), patch.object(self.window, 'ecosystem_active', return_value=False):
+            self.window.closeEvent(event)
+        self.assertFalse(event.isAccepted())
+        self.assertFalse(self.window.closing)
+        self.assertFalse(self.window.isVisible())
+        with patch.object(self.window, 'close') as close:
+            self.window.poll_ecosystem()
+            close.assert_not_called()
+
+    def test_repeated_launch_clicks_only_spawn_once(self):
+        product = self.hub.PRODUCTS[0]
+        exe = Path(self.temp.name) / product['exe']
+        exe.write_bytes(b'fixture')
+        self.window.state['paths']['cube'] = self.temp.name
+        with patch.object(self.hub, 'STORE_MODE', False), patch.object(self.hub, 'LaunchBroker'), patch.object(self.hub.subprocess, 'Popen') as spawn:
+            self.window.launch_product(product)
+            self.window.launch_product(product)
+            spawn.assert_called_once()
+            self.assertTrue(self.window.launch_pending('cube'))
+
     def test_control_update_requires_new_hub_before_download(self):
         with patch.object(sys, 'frozen', True, create=True), \
                 patch.object(self.hub, 'installed_hub_ready', return_value=False) as ready, \
@@ -176,12 +216,37 @@ class HubRoutingTests(unittest.TestCase):
         process.terminate.assert_not_called()
 
     def test_tray_actions_launch_correct_products_and_can_be_shown_again(self):
-        with patch.object(self.window, 'launch_product') as launch:
+        with patch.object(self.window, 'launch_product') as launch, patch.object(self.window, 'is_installed', side_effect=lambda p: p['id'] == 'cube'):
             self.window.ensure_ecosystem_tray()
-            actions = self.window.ecosystem_tray.contextMenu().actions()
-            actions[1].trigger()
+            popup = self.window.build_tray_popup()
+            self.assertEqual(set(popup.product_buttons), {'cube'})
+            popup.product_buttons['cube'].click()
             launch.assert_called_once_with(self.hub.PRODUCTS[0])
             self.window.ecosystem_tray.hide()
             self.window.ensure_ecosystem_tray()
             self.assertTrue(self.window.ecosystem_tray.isVisible())
             self.window.ecosystem_tray.hide()
+
+    def test_tray_popup_keeps_quit_disabled_during_installation(self):
+        with patch.object(self.window, 'product_busy', return_value=True), patch.object(self.window, 'is_installed', return_value=True):
+            popup = self.window.build_tray_popup()
+            self.assertFalse(popup.buttons[-1].isEnabled())
+            self.assertTrue(popup.buttons[0].isEnabled())
+            self.assertTrue(all(not button.isEnabled() for button in popup.product_buttons.values()))
+
+    def test_tray_popup_stays_in_work_area_and_supports_escape_and_arrows(self):
+        from PyQt5.QtCore import Qt
+        from PyQt5.QtTest import QTest
+        with patch.object(self.window, 'is_installed', side_effect=lambda p: p['id'] == 'cube'):
+            popup = self.window.build_tray_popup()
+            area = self.app.primaryScreen().availableGeometry()
+            for point in (area.topLeft(), area.bottomRight()):
+                popup.show_at(point)
+                self.app.processEvents()
+                self.assertFalse(self.window.isVisible())
+                self.assertTrue(area.contains(popup.geometry()))
+                self.assertIs(popup.focusWidget(), popup.buttons[0])
+                QTest.keyClick(popup, Qt.Key_Down)
+                self.assertIs(popup.focusWidget(), popup.buttons[1])
+                QTest.keyClick(popup, Qt.Key_Escape)
+                self.assertFalse(popup.isVisible())

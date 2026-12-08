@@ -1,19 +1,77 @@
 """Resolution-independent Enigma identity and cancellable startup motion."""
 from functools import lru_cache
-from PyQt5.QtCore import Qt, QRectF, QPointF, QElapsedTimer, QTimer, QEvent, pyqtSignal
-from PyQt5.QtGui import QColor, QFont, QFontDatabase, QPainter, QPen, QPolygonF, QRadialGradient, QLinearGradient, QPainterPath
-from PyQt5.QtWidgets import QWidget, QPushButton, QGridLayout, QGraphicsOpacityEffect
+from PyQt5.QtCore import Qt, QRectF, QPointF, QSize, QElapsedTimer, QTimer, QEvent, pyqtSignal
+from PyQt5.QtGui import QColor, QFont, QFontDatabase, QFontMetricsF, QImage, QPainter, QPen, QPolygonF, QRadialGradient, QLinearGradient, QPainterPath
+from PyQt5.QtWidgets import QWidget, QPushButton, QGridLayout, QGraphicsOpacityEffect, QStyle, QStyleOptionButton
 
 DISPLAY_FONT = 'Segoe UI Variable Display'
 ACCENT = '#F4CC0C'
 
 
+class NewsFilterButton(QPushButton):
+    """Stable label and number slots: selection changes color, never geometry."""
+    def __init__(self, label, parent=None):
+        super().__init__(label, parent)
+        self.setObjectName('newsFilter')
+        self.setCheckable(True)
+        self.setCursor(Qt.PointingHandCursor)
+        self.count = '0'
+        self.setAccessibleName(label + ': 0')
+
+    def label_font(self):
+        font = QFont(self.font())
+        font.setPixelSize(12)
+        font.setWeight(QFont.DemiBold)
+        return font
+
+    def count_width(self):
+        return max(26, int(QFontMetricsF(self.label_font()).horizontalAdvance(self.count)) + 10)
+
+    def sizeHint(self):
+        width = int(QFontMetricsF(self.label_font()).horizontalAdvance(self.text())) + 1
+        return QSize(26 + width + 12 + self.count_width(), 38)
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    def setCount(self, value):
+        value = str(value)
+        if value != self.count:
+            self.count = value
+            self.setAccessibleName(self.text() + ': ' + value)
+            self.updateGeometry()
+            self.update()
+
+    def countRect(self):
+        width = self.count_width()
+        return QRectF(self.width() - 13 - width, (self.height() - 24) / 2, width, 24)
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing)
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        option.text = ''
+        self.style().drawControl(QStyle.CE_PushButton, option, painter, self)
+        counter = self.countRect()
+        painter.setFont(self.label_font())
+        painter.setPen(QColor(ACCENT if self.isChecked() else '#C4BEB8'))
+        painter.drawText(QRectF(13, 0, counter.left() - 25, self.height()), Qt.AlignVCenter | Qt.AlignLeft, self.text())
+        painter.setPen(Qt.NoPen)
+        painter.setBrush(QColor('#4B3D0D' if self.isChecked() else '#302D28'))
+        painter.drawRoundedRect(counter, 5, 5)
+        painter.setPen(QColor(ACCENT if self.isChecked() else '#B5AEA8'))
+        painter.drawText(counter, Qt.AlignCenter, self.count)
+
+
 class ProductGrid(QGridLayout):
     """Reflow visible catalog tiles to one, two or three readable columns."""
-    def __init__(self):
+    def __init__(self, max_columns=3, column_width=300):
         super().__init__()
         self.tiles = []
         self.signature = None
+        self.max_columns = max_columns
+        self.column_width = column_width
         self.setContentsMargins(0, 0, 0, 0)
         self.setSpacing(14)
 
@@ -21,15 +79,34 @@ class ProductGrid(QGridLayout):
         self.tiles.append(widget)
         super().addWidget(widget, len(self.tiles) - 1, 0)
 
+    def hasHeightForWidth(self):
+        return True
+
+    def heightForWidth(self, width):
+        visible = [widget for widget in self.tiles if not widget.isHidden()]
+        columns = min(self.max_columns, max(1, (width + 14) // (self.column_width + 14)))
+        margins = self.contentsMargins()
+        cell_width = max(1, (width - margins.left() - margins.right() - (columns - 1) * self.spacing()) // columns)
+        total = margins.top() + margins.bottom()
+        for start in range(0, len(visible), columns):
+            row_height = 0
+            for widget in visible[start:start + columns]:
+                height = widget.heightForWidth(cell_width) if widget.hasHeightForWidth() else widget.sizeHint().height()
+                row_height = max(row_height, height, widget.minimumHeight())
+            total += row_height
+            if start:
+                total += self.spacing()
+        return total
+
     def setGeometry(self, rect):
         visible = tuple(w for w in self.tiles if not w.isHidden())
-        columns = min(3, max(1, (rect.width() + 14) // 314))
+        columns = min(self.max_columns, max(1, (rect.width() + 14) // (self.column_width + 14)))
         signature = (visible, columns)
         if signature != self.signature:
             self.signature = signature
             while self.count():
                 self.takeAt(0)
-            for col in range(3):
+            for col in range(self.max_columns):
                 self.setColumnStretch(col, 1 if col < columns else 0)
             for index, widget in enumerate(visible):
                 super().addWidget(widget, index // columns, index % columns)
@@ -37,13 +114,45 @@ class ProductGrid(QGridLayout):
 
 
 @lru_cache(maxsize=12)
+def news_image(path):
+    return QImage(path)
+
+
+class NewsArt(QWidget):
+    """Website artwork stays centered and complete, including embedded lettering."""
+    def __init__(self, path, height=170, parent=None):
+        super().__init__(parent)
+        self.image = news_image(str(path))
+        self.setFixedHeight(height)
+        self.setMinimumWidth(0)
+        self.setAccessibleName('Enigma Studio')
+
+    def paintEvent(self, event):
+        painter = QPainter(self)
+        painter.setRenderHints(QPainter.Antialiasing | QPainter.SmoothPixmapTransform)
+        bounds = QRectF(self.rect()).adjusted(.5, .5, -.5, -.5)
+        clip = QPainterPath()
+        clip.addRoundedRect(bounds, 12, 12)
+        painter.setClipPath(clip)
+        painter.fillRect(bounds, QColor('#080808'))
+        if not self.image.isNull():
+            scale = min(bounds.width() / self.image.width(), bounds.height() / self.image.height())
+            width, height = self.image.width() * scale, self.image.height() * scale
+            target = QRectF(bounds.center().x() - width / 2, bounds.center().y() - height / 2, width, height)
+            painter.drawImage(target, self.image)
+        painter.setClipping(False)
+        painter.setBrush(Qt.NoBrush)
+        painter.setPen(QColor('#37332C'))
+        painter.drawPath(clip)
+
+
+@lru_cache(maxsize=12)
 def display_font(size):
     # Qt 5 exposes the Windows variable Semibold face as a separate family.
     # Asking the regular family for DemiBold can select/synthesize Bold instead.
     database = QFontDatabase()
-    family = next((f for f in database.families() if f.startswith(DISPLAY_FONT) and
-                   'Display Semibold' in database.styles(f)), None)
-    font = database.font(family, 'Display Semibold', size) if family else QFont('Segoe UI', size, QFont.DemiBold)
+    family = next((f for f in database.families() if f.startswith(DISPLAY_FONT) and 'semib' in f.lower()), None)
+    font = database.font(family, database.styles(family)[0], size) if family else QFont(DISPLAY_FONT, size, QFont.DemiBold)
     font.setPixelSize(size)
     font.setStyleStrategy(QFont.PreferAntialias)
     return font
@@ -79,20 +188,65 @@ def cube(painter, bounds, progress=1.0, material=False):
     painter.restore()
 
 
+def product_banner(painter, bounds, logo, product_id, hover=0):
+    """One shared art direction, stable logo geometry and native-resolution art."""
+    center = bounds.center()
+    background = QLinearGradient(bounds.topLeft(), bounds.bottomRight())
+    background.setColorAt(0, QColor('#242321'))
+    background.setColorAt(1, QColor('#141414'))
+    painter.fillRect(bounds, background)
+    glow = QRadialGradient(center, bounds.width() * .55)
+    glow.setColorAt(0, QColor(244, 204, 12, 15 + int(hover * 9)))
+    glow.setColorAt(1, QColor(244, 204, 12, 0))
+    painter.fillRect(bounds, glow)
+    painter.save()
+    painter.translate(center)
+    unit = min(bounds.height() / 180, bounds.width() / 260)
+    painter.scale(unit, unit)
+    painter.setBrush(Qt.NoBrush)
+    painter.setPen(QPen(QColor('#39352A'), 1))
+    if product_id == 'disk':
+        for radius in (72, 100, 128):
+            painter.drawEllipse(QRectF(-radius, -radius * .48, radius * 2, radius * .96))
+    elif product_id == 'control':
+        for x in (-134, -114, -94, 94, 114, 134):
+            height = 12 + abs(x % 37)
+            painter.drawLine(QPointF(x, -height / 2), QPointF(x, height / 2))
+        painter.drawRoundedRect(QRectF(-153, -55, 306, 110), 12, 12)
+    else:
+        for size in (90, 123, 156):
+            painter.drawPolygon(QPolygonF([QPointF(-size, 0), QPointF(0, -size * .48),
+                                          QPointF(size, 0), QPointF(0, size * .48)]))
+    painter.restore()
+    tile_size = min(bounds.height() * .70, bounds.width() * .52, 144)
+    tile = QRectF(center.x() - tile_size / 2, center.y() - tile_size / 2, tile_size, tile_size)
+    painter.setPen(QPen(QColor('#3D3828'), 1))
+    painter.setBrush(QColor('#151515'))
+    painter.drawRoundedRect(tile, tile_size * .23, tile_size * .23)
+    # Contain, never stretch or crop: all three original logos share a visual slot.
+    available = tile_size * .78
+    scale = min(available / logo.width(), available / logo.height())
+    width, height = logo.width() * scale, logo.height() * scale
+    painter.drawPixmap(QRectF(center.x() - width / 2, center.y() - height / 2, width, height), logo, QRectF(logo.rect()))
+    painter.setPen(QPen(QColor(244, 204, 12, 80 + int(hover * 95)), 2))
+    painter.drawLine(QPointF(center.x() - 13, bounds.bottom() - 11), QPointF(center.x() + 13, bounds.bottom() - 11))
+
+
 class BrandLockup(QWidget):
     """Control's title-case display typography, painted at the actual screen DPI."""
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.setFixedSize(180, 42)
+        self.setFixedSize(180, 48)
         self.setAccessibleName('Enigma Hub')
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        cube(painter, QRectF(0, 2, 36, 36))
+        cube(painter, QRectF(0, 5, 40, 40))
         painter.setFont(display_font(17))
         painter.setPen(QColor('#F0EFED'))
-        painter.drawText(QRectF(47, 0, self.width() - 47, 42), Qt.AlignVCenter | Qt.AlignLeft, 'Enigma Hub')
+        ink = QFontMetricsF(painter.font()).tightBoundingRect('Enigma Hub')
+        painter.drawText(QPointF(49, self.height() / 2 - ink.center().y()), 'Enigma Hub')
 
 
 class StartupIntro(QWidget):
@@ -102,9 +256,6 @@ class StartupIntro(QWidget):
     def __init__(self, language, motion, parent=None):
         super().__init__(parent)
         self.motion_enabled = motion
-        self.caption = {'en': 'One hub. More to discover.', 'ru': 'Один хаб. Больше возможностей.',
-                        'ro': 'Un hub. Mai multe posibilități.', 'de': 'Ein Hub. Mehr entdecken.',
-                        'es': 'Un hub. Más por descubrir.', 'fr': 'Un hub. Plus à découvrir.'}[language]
         self.phase = 0.0 if motion else 1.0
         self.completed = False
         self.setObjectName('startupOverlay')
@@ -119,11 +270,6 @@ class StartupIntro(QWidget):
         self.fade.setOpacity(1)
         self.fade.setEnabled(False)
         self.setGraphicsEffect(self.fade)
-        labels = {'en': 'Skip intro', 'ru': 'Пропустить', 'ro': 'Omite', 'de': 'Überspringen', 'es': 'Omitir', 'fr': 'Passer'}
-        self.skip = QPushButton(labels[language] + '  ·  Esc', self, objectName='introSkip')
-        self.skip.setCursor(Qt.PointingHandCursor)
-        self.skip.clicked.connect(self.finish)
-        self.setStyleSheet('QPushButton#introSkip { color:#A39D99; background:transparent; border:1px solid #302D2B; border-radius:8px; padding:8px 14px; } QPushButton#introSkip:hover, QPushButton#introSkip:focus { color:#F0EFED; border-color:#F4CC0C; }')
         if parent:
             self.setGeometry(parent.rect())
             parent.installEventFilter(self)
@@ -133,18 +279,13 @@ class StartupIntro(QWidget):
             self.setGeometry(watched.rect())
         return super().eventFilter(watched, event)
 
-    def resizeEvent(self, event):
-        super().resizeEvent(event)
-        self.skip.adjustSize()
-        self.skip.move(self.width() - self.skip.width() - 28, self.height() - self.skip.height() - 28)
-
     def showEvent(self, event):
         super().showEvent(event)
         self.clock.start()
         screen = self.screen()
         refresh = screen.refreshRate() if screen else 60
         self.timer.start(max(4, round(1000 / max(60, refresh))))
-        self.skip.setFocus(Qt.OtherFocusReason)
+        self.setFocus(Qt.OtherFocusReason)
         self.raise_()
 
     def advance(self):
@@ -173,29 +314,20 @@ class StartupIntro(QWidget):
             super().keyPressEvent(event)
 
     def focusNextPrevChild(self, next):
-        self.skip.setFocus(Qt.TabFocusReason)
+        self.setFocus(Qt.TabFocusReason)
         return True
 
     def paintEvent(self, event):
         painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing)
-        center = QPointF(self.width() / 2, self.height() / 2 - 36)
+        center = QPointF(self.width() / 2, self.height() / 2)
         glow = QRadialGradient(QPointF(center.x(), center.y() - 26), 330)
         glow.setColorAt(0, QColor('#292418'))
         glow.setColorAt(.55, QColor('#191713'))
         glow.setColorAt(1, QColor('#121111'))
         painter.fillRect(self.rect(), glow)
         t = self.phase * self.duration if self.motion_enabled else 2700
-        reveal = min(1, max(0, (t - 760) / 620))
         symbol_reveal = min(1, t / 1150)
-        painter.save()
-        painter.setOpacity(min(1, t / 700) * .6)
-        painter.setBrush(Qt.NoBrush)
-        painter.setPen(QPen(QColor('#4B422D'), 1))
-        painter.drawEllipse(QRectF(center.x() - 132, center.y() - 68, 264, 82))
-        painter.setPen(QPen(QColor('#2E2A22'), 1))
-        painter.drawEllipse(QRectF(center.x() - 165, center.y() - 81, 330, 108))
-        painter.restore()
         painter.setPen(Qt.NoPen)
         shadow = QRadialGradient(QPointF(center.x(), center.y() + 40), 92)
         shadow.setColorAt(0, QColor(0, 0, 0, 95))
@@ -203,7 +335,7 @@ class StartupIntro(QWidget):
         painter.setBrush(shadow)
         painter.drawEllipse(QRectF(center.x() - 98, center.y() + 17, 196, 37))
         size = 116 + 12 * (1 - (1 - min(1, t / 1000)) ** 3)
-        logo = QRectF(center.x() - size / 2, center.y() - 92, size, size)
+        logo = QRectF(center.x() - size / 2, center.y() - size / 2, size, size)
         cube(painter, logo, symbol_reveal, material=True)
         sweep = (t - 1250) / 1000
         if 0 < sweep < 1:
@@ -222,27 +354,3 @@ class StartupIntro(QWidget):
             light.setColorAt(1, QColor(255,255,255,0))
             painter.fillRect(QRectF(0,0,96,96), light)
             painter.restore()
-        painter.setOpacity(min(1, max(0, (t - 350) / 800)))
-        kicker = QFont('Segoe UI Variable Text')
-        kicker.setPixelSize(10)
-        kicker.setLetterSpacing(QFont.AbsoluteSpacing, 3)
-        painter.setFont(kicker)
-        painter.setPen(QColor('#A69B80'))
-        painter.drawText(QRectF(0,center.y()-148,self.width(),24), Qt.AlignCenter, 'ENIGMA STUDIO')
-        painter.setOpacity(reveal)
-        painter.setFont(display_font(38))
-        painter.setPen(QColor('#F0EFED'))
-        painter.drawText(QRectF(0,center.y()+64+10*(1-reveal),self.width(),56), Qt.AlignCenter, 'Enigma Hub')
-        painter.setOpacity(min(1, max(0, (t - 1200) / 650)))
-        caption = QFont('Segoe UI Variable Text')
-        caption.setPixelSize(13)
-        painter.setFont(caption)
-        painter.setPen(QColor('#A39D99'))
-        painter.drawText(QRectF(20,center.y()+121,self.width()-40,26), Qt.AlignCenter, self.caption)
-        painter.setOpacity(1)
-        painter.setPen(Qt.NoPen)
-        painter.setBrush(QColor('#302D2B'))
-        track = QRectF(center.x()-80,center.y()+166,160,2)
-        painter.drawRoundedRect(track,1,1)
-        painter.setBrush(QColor(ACCENT))
-        painter.drawRoundedRect(QRectF(track.x(),track.y(),160*min(1,t/2960),2),1,1)

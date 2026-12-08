@@ -196,6 +196,8 @@ def uninstall(folder, progress=lambda value: None):
     marker = json.loads((folder / MARKER).read_text(encoding="utf-8"))
     if not isinstance(marker, dict) or marker.get("product") != "Enigma Hub" or folder.name.lower() != "enigma hub":
         raise ValueError("This folder is not an Enigma Hub installation.")
+    from hub_desktop import remove_startup_for
+    remove_startup_for(folder / EXE)
     # Only the two known installed executables are removed. User folders remain intact.
     for index, name in enumerate((EXE, SETUP)):
         for attempt in range(21):

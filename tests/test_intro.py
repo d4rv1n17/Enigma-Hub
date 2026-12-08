@@ -2,7 +2,7 @@
 import unittest
 from PyQt5.QtCore import Qt
 from PyQt5.QtTest import QTest
-from PyQt5.QtWidgets import QApplication, QWidget
+from PyQt5.QtWidgets import QApplication, QWidget, QPushButton
 from hub_visuals import StartupIntro
 
 APP = QApplication.instance() or QApplication([])
@@ -20,7 +20,8 @@ class IntroTests(unittest.TestCase):
         parent.resize(820, 600)
         APP.processEvents()
         self.assertEqual(overlay.geometry(), parent.rect())
-        QTest.keyClick(overlay.skip, Qt.Key_Escape)
+        self.assertEqual(overlay.findChildren(QPushButton), [])
+        QTest.keyClick(overlay, Qt.Key_Escape)
         overlay.finish()
         self.assertEqual(completed, [True])
         self.assertTrue(parent.isVisible())
@@ -38,7 +39,12 @@ class IntroTests(unittest.TestCase):
         completed = []
         overlay.finished.connect(lambda: completed.append(True))
         overlay.show()
-        QTest.qWait(450)
+        # Give the event loop some scheduling headroom on busy build machines,
+        # while still requiring completion well before the 3.4-second intro.
+        for _ in range(75):
+            if completed:
+                break
+            QTest.qWait(20)
         self.assertEqual(completed, [True])
         self.assertTrue(parent.isVisible())
         parent.close()

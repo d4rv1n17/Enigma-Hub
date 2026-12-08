@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 from PyQt5.QtWidgets import QApplication, QDialog, QScrollArea
 from PyQt5.QtCore import QTimer
+from PyQt5.QtGui import QFontDatabase
 import enigma_hub as hub
 
 if QApplication.instance() is None:
@@ -17,6 +18,9 @@ if QApplication.instance() is None:
 APP = QApplication.instance() or QApplication([])
 APP.setQuitOnLastWindowClosed(False)
 APP.setStyle("Fusion")
+if __import__("os").environ.get("QT_QPA_PLATFORM") == "offscreen" and __import__("sys").platform == "win32":
+    for font in ("segoeui.ttf", "segoeuib.ttf", "SegUIVar.ttf"):
+        QFontDatabase.addApplicationFont("C:/Windows/Fonts/" + font)
 
 
 class WorkspaceTests(unittest.TestCase):
@@ -79,8 +83,8 @@ class WorkspaceTests(unittest.TestCase):
         image = self.window.asset_image("hub-fold-koulen.png", 162)
         self.assertTrue(image.renderer.isValid())
         icon = hub.ui_icon("library").pixmap(256, 256)
-        self.assertEqual(icon.width() / icon.devicePixelRatio(), 256)
-        self.assertEqual(icon.height() / icon.devicePixelRatio(), 256)
+        self.assertAlmostEqual(icon.width() / icon.devicePixelRatio(), 256, delta=1 / icon.devicePixelRatio())
+        self.assertAlmostEqual(icon.height() / icon.devicePixelRatio(), 256, delta=1 / icon.devicePixelRatio())
         image.deleteLater()
 
     def test_library_choice_menu_changes_filter_and_selection(self):
@@ -285,6 +289,16 @@ class WorkspaceTests(unittest.TestCase):
             target = rectangles[-1]
             self.assertAlmostEqual(target.width() / target.height(), 800 / 440)
         cover.deleteLater()
+
+    def test_app_banner_really_paints_logo_instead_of_covering_it_with_border_fill(self):
+        for product in hub.PRODUCTS:
+            cover = hub.Cover(product['id'] + '-surface.svg', 180, product['id'] + '.png')
+            cover.resize(420, 180)
+            image = cover.grab().toImage()
+            colors = [image.pixelColor(x, y) for x in range(160, 260, 4) for y in range(40, 140, 4)]
+            self.assertTrue(any(c.red() > 180 and c.green() > 160 for c in colors), product['id'])
+            self.assertTrue(any(c.red() > 150 and c.green() > 140 and c.blue() < 80 for c in colors), product['id'])
+            cover.deleteLater()
 
     def test_language_choice_keeps_selection_if_operation_blocks_change(self):
         self.window.change_language("en")

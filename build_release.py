@@ -1,5 +1,6 @@
 """Build the app payload and the matching branded installer."""
 import hashlib
+import argparse
 import json
 from pathlib import Path
 import subprocess
@@ -10,7 +11,9 @@ if sys.version_info < (3, 13):
     raise RuntimeError("Use supported Python 3.13 or newer to build a release.")
 
 root = Path(__file__).resolve().parent
-output = root / "Output"
+parser = argparse.ArgumentParser()
+parser.add_argument('--output', type=Path, default=root / 'Output', help='Destination for the application and installer')
+output = parser.parse_args().output.resolve()
 payload = root / "build/payload"
 payload.mkdir(parents=True, exist_ok=True)
 

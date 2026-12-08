@@ -58,6 +58,10 @@ COPY['ecosystem'] = ('The Enigma ecosystem', 'Экосистема Enigma', 'Eco
 COPY['project_source'] = ('Source code', 'Исходный код', 'Cod sursă', 'Quellcode', 'Código fuente', 'Code source')
 COPY['release_history'] = ('Release history', 'История версий', 'Istoricul versiunilor', 'Versionsverlauf', 'Historial de versiones', 'Historique des versions')
 COPY['components'] = ('Built with', 'Технологии', 'Tehnologii', 'Technologien', 'Tecnologías', 'Technologies')
+COPY['store_managed'] = ('Microsoft Store manages installation, updates and repair for this edition. Use Windows Settings to move or uninstall an app.', 'В этой версии установкой, обновлениями и восстановлением управляет Microsoft Store. Перенос и удаление доступны в параметрах Windows.', 'Microsoft Store gestionează instalarea, actualizările și repararea. Mutarea și dezinstalarea sunt în setările Windows.', 'Microsoft Store verwaltet Installation, Updates und Reparatur. Verschieben und deinstallieren Sie Apps in den Windows-Einstellungen.', 'Microsoft Store gestiona la instalación, actualizaciones y reparación. Mueve o desinstala aplicaciones en Configuración de Windows.', 'Microsoft Store gère l’installation, les mises à jour et la réparation. Déplacez ou désinstallez les applications dans les paramètres Windows.')
+COPY['windows_settings'] = ('Windows Settings', 'Параметры Windows', 'Setări Windows', 'Windows-Einstellungen', 'Configuración de Windows', 'Paramètres Windows')
+COPY['store_updates'] = ('Open Microsoft Store', 'Открыть Microsoft Store', 'Deschide Microsoft Store', 'Microsoft Store öffnen', 'Abrir Microsoft Store', 'Ouvrir Microsoft Store')
+COPY['store_intro'] = ('Your Enigma apps, together. Discover, install and update through Microsoft Store, then launch your workspace from Hub.', 'Все приложения Enigma вместе. Открывай продукты, устанавливай и обновляй через Microsoft Store, а запускай из Hub.', 'Aplicațiile Enigma împreună. Descoperă, instalează și actualizează prin Microsoft Store, apoi pornește-le din Hub.', 'Deine Enigma-Apps an einem Ort. Entdecken, installieren und aktualisieren über Microsoft Store, starten über Hub.', 'Tus aplicaciones Enigma juntas. Descubre, instala y actualiza desde Microsoft Store e inícialas desde Hub.', 'Vos applications Enigma réunies. Découvrez, installez et mettez à jour via Microsoft Store, puis lancez-les depuis Hub.')
 COPY['offline_note'] = ('Installed apps work offline. Closing Hub does not stop your work. Updates are verified before installation.', 'Установленные приложения работают без интернета. Закрытие Hub не прерывает их работу. Обновления проверяются перед установкой.', 'Aplicațiile instalate funcționează offline. Închiderea Hub nu le oprește. Actualizările sunt verificate înainte de instalare.', 'Installierte Apps funktionieren offline. Das Schließen von Hub beendet sie nicht. Updates werden vor der Installation geprüft.', 'Las aplicaciones instaladas funcionan sin conexión. Cerrar Hub no las detiene. Las actualizaciones se verifican antes de instalarlas.', 'Les applications installées fonctionnent hors ligne. Fermer Hub ne les arrête pas. Les mises à jour sont vérifiées avant installation.')
 
 PREMIUM_STYLE = """
@@ -79,7 +83,7 @@ QLabel#muted { color: #A39D99; font-size: 12px; }
 QLabel#eyebrow { color: #F4CC0C; font-size: 10px; font-weight: 600; }
 QLabel#settingTitle { color: #F0EFED; font-size: 14px; font-weight: 600; }
 QLabel#statValue { color: #F0EFED; font-size: 24px; font-weight: 600; }
-QPushButton { font-size: 13px; border-radius: 9px; color: #C4BEB8; }
+QPushButton { font-size: 13px; border-radius: 9px; color: #C4BEB8; qproperty-iconSize: 20px 20px; }
 QPushButton:hover { background: #2C2927; color: #F0EFED; }
 QPushButton:focus { border-color: #F4CC0C; }
 QPushButton#nav, QPushButton#navactive { min-height: 24px; max-height: 24px; padding: 10px 13px; font-size: 13px; border: 1px solid transparent; border-radius: 9px; text-align: left; }
@@ -123,6 +127,14 @@ QFrame#dialogHeader { background: #211F1D; border: 1px solid #3D382A; border-rad
 QFrame#transferPanel { background: #211F1D; border-top: 1px solid #514521; }
 QFrame#newsLead { background: #211F19; border: 1px solid #514521; border-radius: 16px; }
 QFrame#newsStory { background: #191817; border: 1px solid #302D2B; border-radius: 14px; }
+QFrame#newsLead:hover { border-color: #8A7130; }
+QFrame#newsStory:hover { border-color: #62573C; }
+QLabel#newsLeadTitle { font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-size: 26px; font-weight: 600; color: #F0EFED; }
+QLabel#newsCardTitle { font-family: 'Segoe UI Variable Display', 'Segoe UI'; font-size: 20px; font-weight: 600; color: #F0EFED; }
+QLabel#newsSource { color: #F4CC0C; background: #302A18; border-radius: 5px; padding: 5px 8px; font-size: 10px; font-weight: 600; }
+QPushButton#newsFilter { background: #191817; color: #B5AEA8; border: 1px solid #37332C; padding: 9px 13px; font-size: 12px; }
+QPushButton#newsFilter:hover { background: #28241C; color: #F0EFED; border-color: #62573C; }
+QPushButton#newsFilter:checked { color: #F4CC0C; background: #352C07; border-color: #776327; font-weight: 600; }
 QTextBrowser { background: #191817; color: #D5D0C9; border: 1px solid #302D2B; border-radius: 12px; selection-background-color: #514521; }
 QToolTip { background: #2C2927; color: #F0EFED; border: 1px solid #514521; padding: 8px; }
 QScrollBar:vertical { background: transparent; width: 8px; margin: 4px 1px; }

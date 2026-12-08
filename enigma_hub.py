@@ -2,9 +2,11 @@
 import ctypes
 import faulthandler
 from functools import lru_cache
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -22,10 +24,18 @@ from hub_safety import reject_reparse
 from hub_products import installed_version, version_key, registered_folder
 from hub_packages import install_package, verify_package, remove_package
 import hub_control
+import hub_desktop
+import hub_tray
+import hub_features
+import hub_backups
+import hub_downloads
+from hub_workflow import WorkflowMixin
+import hub_news
+import store_channel
 from hub_games import find_installed_game, valid_web_url
 from hub_ecosystem import LaunchBroker, running_product, running_executable, installed_hub_ready
 from hub_windows import set_process_identity, set_shortcut_identity
-from hub_visuals import BrandLockup, StartupIntro, ProductGrid
+from hub_visuals import BrandLockup, StartupIntro, ProductGrid, NewsArt, NewsFilterButton, product_banner
 
 from PyQt5.QtCore import Qt, QRectF, QSize, QThread, QTimer, QElapsedTimer, QVariantAnimation, QPropertyAnimation, QEasingCurve, pyqtSignal
 from PyQt5.QtGui import QColor, QCursor, QFont, QIcon, QIconEngine, QImage, QLinearGradient, QPainter, QPainterPath, QPixmap, QTextDocument
@@ -38,7 +48,10 @@ from PyQt5.QtWidgets import (
 )
 
 ROOT = Path(__file__).resolve().parent
+STORE_MODE = store_channel.enabled()
 APPDATA = Path(os.environ.get("APPDATA", tempfile.gettempdir())) / "EnigmaHub"
+if STORE_MODE:
+    APPDATA = store_channel.data_folder('EnigmaHub')
 STATE_FILE = APPDATA / "settings.json"
 REPO = "d4rv1n17/Enigma-Cube"
 PRODUCTS = [
@@ -56,6 +69,13 @@ DEFAULTS = {
     "games": {}, "installed": {}, "auto_check": True, "motion": True, "hub_auto_update": True,
     "favorites": [], "recent": {}, "history": [], "hashes": {}, "intro": True,
 }
+if STORE_MODE:
+    # Store acquisition links must target products distributed in the Store.
+    GAMES = []
+    for entry in PRODUCTS:
+        definition = store_channel.product(entry['id'])
+        entry['url'] = 'https://apps.microsoft.com/detail/' + definition['store_id']
+        entry['version'] = '.'.join(definition['version'].split('.')[:3])
 TEXT = {
     "ru": {"overview":"Обзор","catalog":"Каталог","library":"Моя библиотека","news":"Новости","settings":"Настройки","welcome":"ТВОЯ ВСЕЛЕННАЯ ENIGMA","hero":"Открой для себя Enigma.","intro":"Приложения студии — в одном месте. Игры запускаются здесь, покупка проходит в Steam и других магазинах.","explore":"Открыть каталог","featured":"В центре внимания","apps":"Приложения","games":"Игры студии","view":"Все продукты","installed":"УСТАНОВЛЕНО","not_installed":"В КАТАЛОГЕ","launch":"Запустить","install":"Установить","update":"Обновить","remove":"Удалить","details":"Подробнее","buy":"Купить / страница магазина ↗","configure":"Настроить","choose_folder":"Папка установки","choose":"Выбрать папку","ready":"Готово к установке","running":"Выполняется…","checking":"Проверяем выпуск…","news_title":"Новости студии","news_desc":"Последние обновления и заметки о продуктах.","support":"Поддержка","support_desc":"Документация, ответы и сообщения об ошибках.","check_updates":"Проверить обновления","auto_check":"Проверять обновления при запуске","language":"Язык интерфейса","preferences":"Параметры","about":"О Enigma Hub","footer":"ENIGMA STUDIO  ·  Всё необходимое в одном месте","choose_title":"Выберите папку для установки","folder_saved":"Папка установки обновлена.","folder_installed":"Сначала удалите продукт, чтобы изменить папку установки.","uninstall_confirm":"Удалить {name} из папки установки? Пользовательские данные приложения будут сохранены.","uninstalled":"{name} удалён.","installed_ok":"{name} установлен. Можно запускать.","updated_ok":"{name} обновлён до {version}.","integrity":"Файл загружен и проверен по SHA-256.","unsupported":"Этот продукт пока недоступен для установки на этой системе.","game_not_found":"Игра не найдена. Настройте .exe или Steam App ID.","setup_game":"Настроить запуск","game_exe":"Исполняемый файл игры","steam_id":"Steam App ID (можно оставить пустым)","store_url":"Ссылка на страницу магазина","save":"Сохранить","cancel":"Отмена","no_news":"Свежих новостей пока нет.","loading_news":"Загружаем новости…","checksum_missing":"В выпуске отсутствует SHA-256. Загрузка отменена.","failed":"Не удалось выполнить операцию","progress_download":"Загрузка и проверка файла…","progress_install":"Установка продукта…","progress_remove":"Удаление продукта…","install_path":"Путь","release":"Релиз","open_site":"Сайт студии ↗","news_empty":"Новостей пока нет","support_email":"Сообщить об ошибке","installation":"Установка","integrity_title":"Целостность файлов","updates":"Обновления","language_note":"Изменение применяется сразу.","external":"Покупка и установка игр выполняются в выбранном магазине. Enigma Hub не принимает платежи.","open_release":"Открыть страницу релиза ↗","no_products":"Здесь появятся установленные продукты студии.","game_installed":"Установлена · Steam","up_to_date":"актуальная версия","update_available":"доступно обновление","not_installed_state":"не установлено","latest_version":"Последняя версия"},
     "en": {"overview":"Home","catalog":"Discover","library":"My library","news":"News","settings":"Settings","welcome":"YOUR ENIGMA UNIVERSE","hero":"Find your next Enigma.","intro":"Studio apps in one place. Launch your games here; purchases stay on Steam and other stores.","explore":"Explore catalog","featured":"Featured","apps":"Applications","games":"Studio games","view":"View all products","installed":"INSTALLED","not_installed":"IN CATALOG","launch":"Launch","install":"Install","update":"Update","remove":"Uninstall","details":"Details","buy":"Buy / store page ↗","configure":"Configure","choose_folder":"Install folder","choose":"Choose folder","ready":"Ready to install","running":"Working…","checking":"Checking release…","news_title":"Studio news","news_desc":"Latest product updates and release notes.","support":"Support","support_desc":"Documentation, answers and bug reports.","check_updates":"Check for updates","auto_check":"Check for updates on launch","language":"Interface language","preferences":"Preferences","about":"About Enigma Hub","footer":"ENIGMA STUDIO  ·  Everything you need, in one place","choose_title":"Choose installation folder","folder_saved":"Installation folder updated.","folder_installed":"Uninstall the product before changing its folder.","uninstall_confirm":"Remove {name} from its install folder? App data will be kept.","uninstalled":"{name} removed.","installed_ok":"{name} is installed and ready.","updated_ok":"{name} updated to {version}.","integrity":"Download verified with SHA-256.","unsupported":"This product is not available on this system yet.","game_not_found":"Game not found. Configure an executable or Steam App ID.","setup_game":"Configure launch","game_exe":"Game executable","steam_id":"Steam App ID (optional)","store_url":"Store page link","save":"Save","cancel":"Cancel","no_news":"No recent news yet.","loading_news":"Loading news…","checksum_missing":"Release has no SHA-256 digest. Download cancelled.","failed":"Operation failed","progress_download":"Downloading and verifying…","progress_install":"Installing…","progress_remove":"Removing…","install_path":"Path","release":"Release","open_site":"Studio website ↗","news_empty":"No news yet","support_email":"Report a problem","installation":"Installation","integrity_title":"File integrity","updates":"Updates","language_note":"Changes apply immediately.","external":"Games are purchased and installed through their storefront. Enigma Hub does not process payments.","open_release":"Open release page ↗","no_products":"Installed studio products will appear here.","game_installed":"Installed · Steam","up_to_date":"up to date","update_available":"update available","not_installed_state":"not installed","latest_version":"Latest version"},
@@ -113,6 +133,7 @@ UPDATE_COPY = {
     "fr": ("Installée", "Dernière version", "Vérification impossible", "Terminé"),
 }
 ICONS = {
+    "power": "M12 3v9 M7 5a8 8 0 1 0 10 0",
     "search": "M10 3a7 7 0 1 0 0 14 7 7 0 1 0 0-14z M15 15l6 6",
     "star": "M12 3l3 6 7 1-5 5 1 7-6-3-6 3 1-7-5-5 7-1z",
     "play": "M8 4l12 8-12 8z",
@@ -267,8 +288,7 @@ def available_space(path):
     return shutil.disk_usage(path).free
 
 
-class DownloadCancelled(Exception):
-    pass
+DownloadCancelled = hub_downloads.DownloadCancelled
 
 
 class ProductWorker(QThread):
@@ -276,11 +296,13 @@ class ProductWorker(QThread):
     transfer = pyqtSignal(int, int, float, int)
     done = pyqtSignal(str, str, str, str)
 
-    def __init__(self, product, action, install_dir, expected_hash=None, current_version=None):
+    def __init__(self, product, action, install_dir, expected_hash=None, current_version=None, backup_config=None):
         super().__init__()
         self.product, self.action, self.install_dir = product, action, Path(install_dir)
         self.expected_hash = expected_hash
         self.current_version = current_version
+        self.backup_config = backup_config
+        self.download_control = hub_downloads.DownloadControl()
         self.cancellable = action in ("install", "update")
 
     def run(self):
@@ -345,41 +367,23 @@ class ProductWorker(QThread):
                 if available_space(downloads) < size + 16 * 1024 * 1024 or available_space(self.install_dir) < size * 2 + 16 * 1024 * 1024:
                     raise ValueError(workspace_copy("disk_space", Hub.lang))
                 target = downloads / wanted
-                temporary = target.with_suffix(".part")
-                reject_reparse(target)
-                reject_reparse(temporary)
-                h, received = hashlib.sha256(), 0
-                started = time.monotonic()
-                last_report = 0.0
+                def report(received, total, speed, remaining):
+                    self.transfer.emit(received, total, speed, remaining)
+                    self.progress.emit(min(75, 5 + int(received * 70 / total)), tr('progress_download'))
+                hub_downloads.download(url, target, expected, size, urlopen, self.download_control,
+                                       self.isInterruptionRequested, report, HUB_VERSION)
+                with self.download_control.condition:
+                    self.download_control.wait(self.isInterruptionRequested)
+                    self.cancellable = False
                 if self.isInterruptionRequested():
                     raise DownloadCancelled()
-                with urlopen(Request(url, headers={"User-Agent": "EnigmaHub/" + HUB_VERSION}), timeout=35) as response, temporary.open("wb") as out:
-                    while True:
-                        if self.isInterruptionRequested():
-                            raise DownloadCancelled()
-                        block = response.read(1024 * 128)
-                        if not block:
-                            break
-                        out.write(block); h.update(block); received += len(block)
-                        if received > size:
-                            raise ValueError("Downloaded file exceeds release size")
-                        now = time.monotonic()
-                        if now - last_report >= 0.1 or received == size:
-                            speed = received / max(0.001, now - started)
-                            remaining = max(0, int((size - received) / speed))
-                            self.transfer.emit(received, size, speed, remaining)
-                            self.progress.emit(min(75, 5 + int(received * 70 / size)), tr("progress_download"))
-                            last_report = now
-                self.cancellable = False
-                if self.isInterruptionRequested():
-                    raise DownloadCancelled()
-                if received != size or h.hexdigest() != expected:
-                    raise ValueError("SHA-256 verification failed; installation cancelled")
-                os.replace(temporary, target)
                 self.progress.emit(80, tr("integrity"))
                 self.install_dir.parent.mkdir(parents=True, exist_ok=True)
                 if running_product(self.install_dir / self.product['exe']):
                     raise RuntimeError('Close ' + self.product['name'] + ' before updating. Your work has not been interrupted.')
+                if self.action == 'update' and self.backup_config:
+                    self.progress.emit(82, hub_features.copy('backups', Hub.lang))
+                    hub_backups.create(*self.backup_config, reason='before-update')
                 if self.product.get('package') == 'zip':
                     self.progress.emit(85, tr('progress_install'))
                     def finalize_control():
@@ -480,7 +484,7 @@ def read_news_file(path):
         row for row in rows
         if isinstance(row, dict)
         and all(isinstance(row.get(key), str) for key in NEWS_FIELDS)
-        and row["url"].startswith("https://github.com/d4rv1n17/")
+        and hub_news.valid_cached_row(row)
     ]
 
 
@@ -490,32 +494,37 @@ class NewsWorker(QThread):
     def run(self):
         results = {}
         errors = []
-        for product in PRODUCTS:
-            name = product["name"]
-            try:
-                repo = product["repo"]
-                request = Request(
-                    f"https://api.github.com/repos/{repo}/releases?per_page=3",
-                    headers={"User-Agent": "EnigmaHub/1.0", "Accept": "application/vnd.github+json"},
-                )
-                with urlopen(request, timeout=8) as response:
-                    releases = json.load(response)
-                if not isinstance(releases, list):
-                    raise ValueError("Unexpected release response")
-                results[name] = [
-                    {
-                        "name": name,
-                        "tag": release["tag_name"],
-                        "title": release.get("name") or release["tag_name"],
-                        "body": release.get("body") or "",
-                        "url": release.get("html_url") or product["url"],
-                        "date": (release.get("published_at") or "")[:10],
-                    }
-                    for release in releases[:3]
-                    if not release.get("draft") and not release.get("prerelease")
-                ]
-            except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
-                errors.append(f"{name}: {error}")
+        def releases_for(product):
+            repo = product["repo"]
+            request = Request(
+                f"https://api.github.com/repos/{repo}/releases?per_page=3",
+                headers={"User-Agent": "EnigmaHub/1.0", "Accept": "application/vnd.github+json"},
+            )
+            with urlopen(request, timeout=8) as response:
+                releases = json.load(response)
+            if not isinstance(releases, list):
+                raise ValueError("Unexpected release response")
+            return [
+                {
+                    "name": product['name'],
+                    "tag": release["tag_name"],
+                    "title": release.get("name") or release["tag_name"],
+                    "body": release.get("body") or "",
+                    "url": release.get("html_url") or product["url"],
+                    "date": (release.get("published_at") or "")[:10],
+                }
+                for release in releases[:3]
+                if not release.get("draft") and not release.get("prerelease")
+            ]
+        with ThreadPoolExecutor(max_workers=4, thread_name_prefix='EnigmaNews') as pool:
+            jobs = {pool.submit(hub_news.fetch_website, HUB_VERSION): hub_news.PUBLISHER}
+            jobs.update({pool.submit(releases_for, product): product['name'] for product in PRODUCTS})
+            for job in as_completed(jobs):
+                name = jobs[job]
+                try:
+                    results[name] = job.result()
+                except (OSError, ValueError, TypeError, KeyError, AttributeError) as error:
+                    errors.append(f'{name}: {error}')
         self.loaded.emit(results, errors)
 
 
@@ -577,10 +586,13 @@ class SvgIconEngine(QIconEngine):
 
 
 @lru_cache(maxsize=64)
-def ui_icon(name, color="#C2C2C2"):
+def ui_icon(name, color="#D5D0C9"):
+    native = ROOT / 'assets' / 'ui' / f'{name}-{color.lstrip("#").lower()}.svg'
+    if native.is_file():
+        return QIcon(str(native))
     svg = (
         '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="24" height="24">'
-        f'<path d="{ICONS[name]}" fill="none" stroke="{color}" stroke-width="1.65" '
+        f'<path d="{ICONS[name]}" fill="none" stroke="{color}" stroke-width="1.8" '
         'stroke-linecap="round" stroke-linejoin="round"/></svg>'
     )
     return QIcon(SvgIconEngine(svg.encode()))
@@ -773,6 +785,21 @@ class PageTransition(QWidget):
             painter.drawPixmap(-int(self.phase * 24), 0, self.outgoing)
 
 
+class DesktopShortcutWorker(QThread):
+    completed = pyqtSignal(str)
+
+    def __init__(self, product_id, executable, icon, family=None):
+        super().__init__()
+        self.args = product_id, executable, icon, family
+
+    def run(self):
+        try:
+            hub_desktop.create_desktop_shortcut(*self.args)
+            self.completed.emit('')
+        except (OSError, ValueError, subprocess.SubprocessError) as error:
+            self.completed.emit(str(error))
+
+
 class Cover(QWidget):
     """Cropped cover art with a short hover zoom that does not change the layout."""
 
@@ -785,6 +812,7 @@ class Cover(QWidget):
         self.vector = QSvgRenderer(str(assets / filename)) if filename and filename.endswith(".svg") else None
         self.art = QPixmap.fromImage(picture)
         self.icon = QPixmap(str(assets / icon)) if icon else QPixmap()
+        self.product_id = Path(icon).stem if icon else ''
         self.motion = QVariantAnimation(self)
         self.motion.setDuration(240)
         self.motion.setEasingCurve(QEasingCurve.OutCubic)
@@ -818,6 +846,14 @@ class Cover(QWidget):
         clip = QPainterPath()
         clip.addRoundedRect(bounds, 12, 12)
         painter.setClipPath(clip)
+        if not self.icon.isNull():
+            painter.save()
+            product_banner(painter, bounds, self.icon, self.product_id, self.zoom)
+            painter.restore()
+            painter.setClipping(False)
+            painter.setPen(QColor('#514A2B') if self.zoom > .1 else QColor('#383633'))
+            painter.drawPath(clip)
+            return
         painter.fillRect(bounds, QColor("#242424"))
         if self.vector:
             size = self.vector.defaultSize()
@@ -852,7 +888,7 @@ class Cover(QWidget):
         painter.drawPath(clip)
 
 
-class Hub(QMainWindow):
+class Hub(WorkflowMixin, QMainWindow):
     lang = "en"
     def __init__(self):
         super().__init__()
@@ -866,6 +902,8 @@ class Hub(QMainWindow):
         if ico.exists(): self.setWindowIcon(QIcon(str(ico)))
         self.setStyleSheet(STYLE + PREMIUM_STYLE)
         self.workers = []
+        self.init_features()
+        self.launch_until = {}
         self.hub_release = None
         self.latest_versions = {}
         self.closing = False
@@ -875,17 +913,26 @@ class Hub(QMainWindow):
         self.library_query = ""
         self.library_filter = "all"
         self.library_sort = "recent"
+        self.news_filter = 'all'
         self.build_shell()
         self.pages = [self.page_home(), self.page_catalog(), self.page_library(), self.page_news(), self.page_settings(), self.page_about()]
         for page in self.pages: self.stack.addWidget(page)
         self.install_shortcuts()
         self.navigate(0, animate=False)
+        if QSystemTrayIcon.isSystemTrayAvailable():
+            self.ensure_ecosystem_tray()
+            QApplication.instance().setQuitOnLastWindowClosed(False)
+        self.activate_features()
         self.hub_update_timer = QTimer(self)
         self.hub_update_timer.setInterval(4 * 60 * 60 * 1000)
         self.hub_update_timer.timeout.connect(self.check_hub_update)
         self.hub_update_timer.timeout.connect(lambda: self.check_updates(silent=True, include_hub=False)
                                              if self.state.get('auto_check', True) else None)
         self.hub_update_timer.start()
+        self.news_timer = QTimer(self)
+        self.news_timer.setInterval(15 * 60 * 1000)
+        self.news_timer.timeout.connect(lambda: self.load_news() if self.state.get('auto_check', True) else None)
+        self.news_timer.start()
         QTimer.singleShot(5000, self.check_hub_update)
         if self.state.get("auto_check", True):
             QTimer.singleShot(1300, self.load_news)
@@ -926,7 +973,10 @@ class Hub(QMainWindow):
         state["history"] = [v for v in result.get("history", []) if isinstance(v, dict) and all(isinstance(v.get(k), str) for k in ("name", "action", "date", "status"))][-100:] if isinstance(result.get("history"), list) else []
         for key in ("auto_check", "motion", "hub_auto_update", "intro"):
             state[key] = result.get(key, DEFAULTS[key]) if isinstance(result.get(key, DEFAULTS[key]), bool) else DEFAULTS[key]
-        return state
+        return hub_features.sanitize(state)
+
+    def feature_context(self):
+        return dict(data=APPDATA, root=ROOT, products=PRODUCTS, games=GAMES, store=STORE_MODE, icon=ui_icon, text=tr)
 
     def wc(self, key):
         return workspace_copy(key, Hub.lang)
@@ -940,6 +990,9 @@ class Hub(QMainWindow):
         search = QShortcut("Ctrl+K", self)
         search.activated.connect(self.focus_search)
         self.keyboard_shortcuts.append(search)
+        quick = QShortcut("Ctrl+Space", self)
+        quick.activated.connect(self.show_quick_launch)
+        self.keyboard_shortcuts.append(quick)
 
     def focus_search(self):
         self.navigate(1)
@@ -1053,6 +1106,10 @@ class Hub(QMainWindow):
             dialog.deleteLater()
 
     def notify(self, title, message):
+        if not self.isVisible() and hasattr(self, 'ecosystem_tray'):
+            self.ecosystem_tray.showMessage(title, message, QSystemTrayIcon.Warning, 7000)
+            self.status_message(message)
+            return
         dialog, layout = self.dialog_panel(title)
         text = QTextBrowser()
         text.setPlainText(message)
@@ -1085,7 +1142,7 @@ class Hub(QMainWindow):
         return area
 
     @staticmethod
-    def icon_label(name, color="#C2C2C2", size=19):
+    def icon_label(name, color="#D5D0C9", size=20):
         return Glyph(name, color, size)
 
     def build_shell(self):
@@ -1133,11 +1190,17 @@ class Hub(QMainWindow):
         shell.addWidget(side)
         right=QVBoxLayout(); right.setContentsMargins(0,0,0,0); right.setSpacing(0)
         top=QFrame(objectName="topbar"); tl=QHBoxLayout(top); tl.setContentsMargins(28,13,28,13); self.top_title = QLabel(objectName="topTitle"); tl.addWidget(self.top_title); tl.addStretch()
+        self.downloads_button = QPushButton('0', objectName='secondary')
+        self.downloads_button.setIcon(ui_icon('download'))
+        self.downloads_button.clicked.connect(self.show_downloads)
+        self.downloads_button.setVisible(not STORE_MODE)
+        tl.addWidget(self.downloads_button)
         site=QPushButton(tr("open_site").rstrip(" ↗"),objectName="secondary"); site.setIcon(ui_icon("external")); site.clicked.connect(lambda:webbrowser.open("https://enigmastudioo.com")); tl.addWidget(site)
         languages = (("English", "en"), ("Русский", "ru"), ("Română", "ro"), ("Deutsch", "de"), ("Español", "es"), ("Français", "fr"))
         language = QPushButton(dict((code, name) for name, code in languages)[Hub.lang], objectName="language")
         language.setAccessibleName(tr("language"))
-        language.setIcon(ui_icon("language"))
+        language.setIcon(QIcon(str(ROOT / 'assets' / 'language.svg')))
+        language.setIconSize(QSize(20, 20))
         menu = QMenu(language)
         for name, code in languages:
             action = menu.addAction(name)
@@ -1283,7 +1346,7 @@ class Hub(QMainWindow):
         left = QVBoxLayout()
         left.addWidget(self.copy_label("ENIGMA STUDIO", "eyebrow"))
         left.addWidget(self.copy_label(SLOGANS[Hub.lang], "heroTitle"))
-        left.addWidget(self.copy_label(tr("intro"), "subtitle"))
+        left.addWidget(self.copy_label(self.wc('store_intro') if STORE_MODE else tr("intro"), "subtitle"))
         left.addSpacing(6)
         go = QPushButton(tr("explore"), objectName="primary")
         go.setIcon(ui_icon("catalog", "#141414"))
@@ -1330,6 +1393,8 @@ class Hub(QMainWindow):
         tabs = self.adaptive_row(880)
         self.catalog_filters = []
         for index, label in enumerate((tr("view"), tr("apps"), tr("games"))):
+            if STORE_MODE and index == 2:
+                continue
             tab = QPushButton(label, objectName="segment")
             tab.setCheckable(True)
             tab.ensurePolished()
@@ -1347,6 +1412,8 @@ class Hub(QMainWindow):
             ("apps", PRODUCTS, self.add_product_card),
             ("games", GAMES, self.add_game_card),
         ):
+            if STORE_MODE and key == 'games':
+                continue
             section = QWidget()
             content = QVBoxLayout(section)
             content.setContentsMargins(0, 6, 0, 0)
@@ -1444,6 +1511,8 @@ class Hub(QMainWindow):
             count = self.copy_label("", "libraryCount")
             count.setSizePolicy(QSizePolicy.Preferred, QSizePolicy.Maximum)
             self.library_counts.append(count)
+            if STORE_MODE and len(self.library_counts) == 2:
+                count.hide()
             counts.addWidget(count)
         counts.addStretch()
         details.addLayout(counts)
@@ -1457,6 +1526,8 @@ class Hub(QMainWindow):
         self.library_search.textChanged.connect(lambda text: self.set_library_option("query", text))
         tools.addWidget(self.library_search, 2)
         for option, values in (("filter", ("all", "favorites", "apps", "games")), ("sort", ("recent", "name"))):
+            if STORE_MODE and option == 'filter':
+                values = ('all', 'favorites', 'apps')
             choices = [(tr(value) if value in ("apps", "games") else self.wc(value), value) for value in values]
             combo = ChoiceButton(choices, lambda value, key=option: self.set_library_option(key, value))
             if option == "filter":
@@ -1479,20 +1550,59 @@ class Hub(QMainWindow):
         box = QVBoxLayout(page)
         box.setContentsMargins(28, 24, 28, 28)
         box.setSpacing(15)
-        banner = QFrame(objectName="hero")
-        banner_layout = self.adaptive_row(920, banner)
-        banner_layout.setContentsMargins(18, 16, 18, 16)
+        header = QWidget()
+        header_row = self.adaptive_row(940, header)
+        header_row.setContentsMargins(0, 0, 0, 0)
         intro = QVBoxLayout()
-        intro.setSpacing(9)
-        intro.addWidget(self.copy_label(tr("news_title"), "title"))
-        intro.addWidget(self.copy_label(tr("news_desc"), "subtitle"))
-        self.news_refresh = QPushButton(NEWS_REFRESH[Hub.lang], objectName="secondary")
-        self.news_refresh.setIcon(ui_icon("updates"))
+        intro.setSpacing(7)
+        intro.addWidget(self.copy_label('ENIGMA STUDIO', 'eyebrow'))
+        intro.addWidget(self.copy_label(tr('news_title'), 'title'))
+        intro.addWidget(self.copy_label(hub_news.DESCRIPTION[Hub.lang], 'subtitle'))
+        header_row.addLayout(intro, 1)
+        self.news_refresh = QPushButton(NEWS_REFRESH[Hub.lang], objectName='secondary')
+        self.news_refresh.setIcon(ui_icon('updates'))
         self.news_refresh.clicked.connect(self.load_news)
-        intro.addWidget(self.news_refresh, 0, Qt.AlignLeft)
-        banner_layout.addLayout(intro, 3)
-        banner_layout.addWidget(Cover("hub-bulletin.svg", 145), 2)
-        box.addWidget(banner)
+        header_row.addWidget(self.news_refresh, 0, Qt.AlignTop)
+        box.addWidget(header)
+        toolbar = QHBoxLayout()
+        toolbar.setSpacing(8)
+        self.news_filter_buttons = {}
+        labels = hub_news.LABELS[Hub.lang]
+        for key, label in zip(('all', 'studio', 'releases'), labels[:3]):
+            button = NewsFilterButton(label)
+            button.clicked.connect(lambda checked=False, value=key: self.filter_news(value))
+            self.news_filter_buttons[key] = button
+            toolbar.addWidget(button)
+        toolbar.addStretch()
+        self.news_count = self.copy_label('', 'muted')
+        toolbar.addWidget(self.news_count)
+        box.addLayout(toolbar)
+        tools = QHBoxLayout()
+        tools.setSpacing(8)
+        subscriptions = QPushButton(self.fc('subscriptions'), objectName='secondary')
+        subscriptions.setIcon(ui_icon('star'))
+        subscriptions_menu = QMenu(subscriptions)
+        for label, key in [('Enigma Hub', 'hub')] + [(p['name'], p['id']) for p in PRODUCTS] + [(self.fc('studio_games'), 'studio')]:
+            action = subscriptions_menu.addAction(label)
+            action.setCheckable(True)
+            action.setChecked(key in self.state['news_subscriptions'])
+            action.toggled.connect(lambda checked, k=key: self.set_news_subscription(k, checked))
+        subscriptions_menu.addSeparator()
+        subscriptions_menu.addAction(self.fc('mark_read'), self.mark_all_news_read)
+        subscriptions.setMenu(subscriptions_menu)
+        tools.addWidget(subscriptions)
+        self.news_unread_button = NewsFilterButton(self.fc('unread_only'))
+        self.news_unread_button.clicked.connect(self.set_news_unread)
+        tools.addWidget(self.news_unread_button)
+        mark_read = QPushButton(objectName='secondary')
+        mark_read.setFixedWidth(44)
+        mark_read.setIcon(ui_icon('check'))
+        mark_read.setToolTip(self.fc('mark_read'))
+        mark_read.setAccessibleName(self.fc('mark_read'))
+        mark_read.clicked.connect(self.mark_all_news_read)
+        tools.addWidget(mark_read)
+        tools.addStretch()
+        box.addLayout(tools)
         self.news_status = self.copy_label(tr("no_news"), "muted")
         box.addWidget(self.news_status)
         self.news_content = QVBoxLayout()
@@ -1502,8 +1612,7 @@ class Hub(QMainWindow):
         seed = read_news_file(ROOT / "assets" / "news-seed.json")
         cached = read_news_file(APPDATA / "news-cache.json")
         cached_names = {item["name"] for item in cached}
-        self.news_items = sorted(cached + [item for item in seed if item["name"] not in cached_names],
-                                 key=lambda item: item["date"], reverse=True)
+        self.news_items = hub_news.sorted_news([hub_news.localize(item, Hub.lang) for item in cached + [item for item in seed if item["name"] not in cached_names]])
         self.show_news(self.news_items)
         return self.scroll(page)
 
@@ -1583,6 +1692,48 @@ class Hub(QMainWindow):
         chooser.setAccessibleName(tr("language"))
         language_content.addWidget(chooser)
         general.addWidget(language)
+        background, background_content = self.section_panel(hub_desktop.text(Hub.lang, 2), 'settings')
+        background_content.addWidget(self.copy_label(hub_desktop.text(Hub.lang, 3), 'body'))
+        background_content.addWidget(self.copy_label(hub_desktop.text(Hub.lang, 5), 'muted'))
+        if STORE_MODE:
+            startup = QPushButton(hub_desktop.text(Hub.lang, 4), objectName='secondary')
+            startup.setIcon(ui_icon('settings'))
+            startup.clicked.connect(lambda: os.startfile('ms-settings:startupapps'))
+        else:
+            startup = SettingSwitch(hub_desktop.startup_enabled() if sys.platform == 'win32' else False,
+                                    hub_desktop.text(Hub.lang, 4))
+            def change_startup(enabled):
+                try:
+                    hub_desktop.set_startup(enabled)
+                except OSError as error:
+                    startup.blockSignals(True)
+                    startup.setChecked(not enabled)
+                    startup.blockSignals(False)
+                    self.notify(tr('failed'), str(error))
+            startup.toggled.connect(change_startup)
+            background_content.addWidget(self.copy_label(hub_desktop.text(Hub.lang, 4), 'settingTitle'))
+        background_content.addWidget(startup, 0, Qt.AlignLeft)
+        general.addWidget(background)
+        backups, backup_content = self.section_panel(self.fc('backups'), 'shield')
+        add_toggle(backup_content, self.fc('backup_auto'), self.fc('backup_note'), 'backup_auto')
+        general.addWidget(backups)
+        quick_panel, quick_content = self.section_panel(self.fc('quick_launch'), 'search')
+        quick_content.addWidget(self.copy_label(self.fc('quick_note'), 'body'))
+        quick_toggle = SettingSwitch(self.state['quick_launch'], self.fc('quick_enabled'))
+        quick_toggle.toggled.connect(self.set_quick_enabled)
+        quick_content.addWidget(self.copy_label(self.fc('quick_enabled'), 'settingTitle'))
+        quick_content.addWidget(quick_toggle, 0, Qt.AlignLeft)
+        from hub_quicklaunch import KEYS
+        shortcut_choice = ChoiceButton([(value[0], key) for key, value in KEYS.items()], self.set_quick_key, selected=self.state['quick_key'])
+        shortcut_choice.setAccessibleName(self.fc('quick_key'))
+        quick_content.addWidget(shortcut_choice)
+        open_quick = QPushButton(self.fc('quick_launch') + ' · Ctrl+Space', objectName='secondary')
+        open_quick.clicked.connect(self.show_quick_launch)
+        quick_content.addWidget(open_quick, 0, Qt.AlignLeft)
+        self.hotkey_status = self.copy_label(self.hotkey_error, 'body')
+        self.hotkey_status.setVisible(bool(self.hotkey_error))
+        quick_content.addWidget(self.hotkey_status)
+        general.addWidget(quick_panel)
 
         installations = self.settings_sections[1].layout()
         for product in PRODUCTS:
@@ -1602,6 +1753,7 @@ class Hub(QMainWindow):
                 actions.addWidget(action)
             content.addLayout(actions)
             content.addWidget(self.copy_label(tr("folder_installed"), "muted"))
+            self.add_backup_controls(content, product)
             installations.addWidget(panel)
 
         updates = self.settings_sections[2].layout()
@@ -1641,6 +1793,19 @@ class Hub(QMainWindow):
         content.addWidget(self.copy_label("Enigma Hub " + HUB_VERSION, "releaseName"))
         content.addWidget(self.copy_label("Enigma Studio · Windows 10 / 11", "body"))
         support.addWidget(panel)
+        if STORE_MODE:
+            self.configure_store_settings()
+            for product in PRODUCTS:
+                backup_panel, backup_content = self.section_panel(product['name'], 'shield')
+                self.add_backup_controls(backup_content, product)
+                self.settings_sections[1].layout().addWidget(backup_panel)
+        download_panel, download_content = self.section_panel(self.fc('downloads'), 'download')
+        if STORE_MODE:
+            download_content.addWidget(self.copy_label(self.fc('downloads_store'), 'body'))
+        open_downloads = QPushButton(self.fc('downloads'), objectName='secondary')
+        open_downloads.clicked.connect(self.show_downloads)
+        download_content.addWidget(open_downloads, 0, Qt.AlignLeft)
+        self.settings_sections[2].layout().addWidget(download_panel)
         box.addStretch()
         self.select_settings_section(0)
         return self.scroll(page)
@@ -1649,6 +1814,25 @@ class Hub(QMainWindow):
         for i, (button, section) in enumerate(zip(self.settings_tabs, self.settings_sections)):
             button.setChecked(i == index)
             section.setVisible(i == index)
+
+    def configure_store_settings(self):
+        # Clear website installer controls before exposing the Store edition.
+        self.path_labels = {}
+        for index, title, icon, label, callback in (
+                (1, tr('installation'), 'folder', self.wc('windows_settings'), store_channel.manage_apps),
+                (2, tr('updates'), 'updates', self.wc('store_updates'), store_channel.open_updates)):
+            layout = self.settings_sections[index].layout()
+            while layout.count():
+                item = layout.takeAt(0)
+                if item.widget():
+                    item.widget().deleteLater()
+            panel, content = self.section_panel(title, icon)
+            content.addWidget(self.copy_label(self.wc('store_managed'), 'body'))
+            button = QPushButton(label, objectName='primary')
+            button.setIcon(ui_icon(icon, '#171717'))
+            button.clicked.connect(callback)
+            content.addWidget(button, 0, Qt.AlignLeft)
+            layout.addWidget(panel)
 
     def page_about(self):
         page, box = self.page_base('ENIGMA STUDIO', tr('about'), self.wc('about_intro'))
@@ -1659,7 +1843,9 @@ class Hub(QMainWindow):
         content.setSpacing(14)
         content.addWidget(BrandLockup())
         content.addWidget(self.copy_label('Enigma Hub  /  ' + HUB_VERSION, 'eyebrow'))
-        content.addWidget(self.copy_label(self.wc('about_body'), 'subtitle'))
+        if STORE_MODE:
+            content.addWidget(self.copy_label('Microsoft Store', 'muted'))
+        content.addWidget(self.copy_label(self.wc('store_intro') if STORE_MODE else self.wc('about_body'), 'subtitle'))
         links = self.adaptive_row(1100)
         for title, icon, url in ((tr('open_site'), 'external', 'https://enigmastudioo.com'),
                                  (self.wc('release_history'), 'updates', 'https://github.com/d4rv1n17/Enigma-Hub/releases'),
@@ -1686,7 +1872,7 @@ class Hub(QMainWindow):
         box.addWidget(panel)
         panel, content = self.section_panel(tr('about'), 'shield')
         content.addWidget(self.copy_label(self.wc('offline_note'), 'body'))
-        content.addWidget(self.copy_label(tr('external'), 'body'))
+        content.addWidget(self.copy_label(self.wc('store_managed') if STORE_MODE else tr('external'), 'body'))
         content.addWidget(self.copy_label(self.wc('components') + '  ·  Python / PyQt5 / Qt 5', 'muted'))
         content.addWidget(self.copy_label('Enigma Studio  ·  Windows 10 / 11', 'muted'))
         help_button = QPushButton(tr('support_email'), objectName='secondary')
@@ -1710,7 +1896,7 @@ class Hub(QMainWindow):
             reject_reparse(folder)
             count = 0
             for file in folder.glob("*"):
-                if file.is_file() and file.suffix in (".exe", ".part"):
+                if file.is_file() and (file.suffix in (".exe", ".part", ".zip") or file.name.endswith('.part.json')):
                     reject_reparse(file)
                     file.unlink()
                     count += 1
@@ -1765,6 +1951,9 @@ class Hub(QMainWindow):
         self.present_dialog(dialog)
 
     def locate_product(self, product):
+        if STORE_MODE:
+            store_channel.open_product(product['id'])
+            return
         if self.product_busy():
             return
         selected = self.pick_path(self.wc("locate"), self.state["paths"][product["id"]], False)
@@ -1781,6 +1970,9 @@ class Hub(QMainWindow):
         self.refresh_product_states()
 
     def open_product_folder(self, product):
+        if STORE_MODE:
+            store_channel.manage_apps()
+            return
         folder = Path(self.state["paths"][product["id"]])
         if folder.is_dir():
             try:
@@ -1789,6 +1981,12 @@ class Hub(QMainWindow):
                 self.notify(tr("failed"), str(error))
 
     def is_installed(self, product):
+        if STORE_MODE:
+            package = store_channel.installed(product['id'])
+            if package:
+                self.state['paths'][product['id']] = str(package['folder'])
+                self.state['installed'][product['id']] = package['version']
+            return bool(package)
         folder=Path(self.state["paths"][product["id"]]); exe=folder/product["exe"]
         if exe.is_file():
             detected = installed_version(product, folder)
@@ -1811,13 +2009,18 @@ class Hub(QMainWindow):
                 badge.setText(tr("installed") if installed else tr("not_installed"))
             if p["id"] in getattr(self,"product_cards",{}):
                 for main,version in self.product_cards[p["id"]]:
-                    main.setText(tr("launch") if installed else tr("install"))
+                    main.setText(hub_desktop.text(Hub.lang, 6) if installed and self.launch_pending(p["id"]) else tr("launch") if installed else tr("install"))
+                    main.setEnabled(not self.product_busy() and not self.launch_pending(p["id"]))
                     main.setIcon(ui_icon("play" if installed else "download", "#171717"))
                     displayed = self.state["installed"].get(p["id"], "—") if installed else self.latest_versions.get(p["id"], p["version"])
                     version.setText(f"{tr('release')}  {displayed}  ·  Windows")
             for control in self.product_controls.get(p["id"], []):
                 control.setVisible(installed)
             for button in getattr(self, "product_update_buttons", {}).get(p["id"], []):
+                if STORE_MODE:
+                    button.setText('Microsoft Store')
+                    button.setEnabled(not self.product_busy())
+                    continue
                 current = version_key(self.state["installed"].get(p["id"]))
                 latest = version_key(self.latest_versions.get(p["id"]))
                 current_release = bool(current and latest and current >= latest)
@@ -1940,6 +2143,10 @@ class Hub(QMainWindow):
         favorite = self.favorite_button(item)
         actions.addWidget(favorite, 0, Qt.AlignRight)
         launch = QPushButton(tr("launch"), objectName="primary")
+        launch.setProperty('launchProduct', item['id'] if is_app else '')
+        if is_app and self.launch_pending(item['id']):
+            launch.setText(hub_desktop.text(Hub.lang, 6))
+            launch.setEnabled(False)
         launch.setIcon(ui_icon("play", "#141414"))
         launch_action = self.launch_product if is_app else self.launch_game
         launch.clicked.connect(lambda: launch_action(item))
@@ -1949,6 +2156,13 @@ class Hub(QMainWindow):
         detail_action = self.show_product_detail if is_app else self.show_game_detail
         details.clicked.connect(lambda: detail_action(item))
         actions.addWidget(details)
+        if is_app:
+            more = QPushButton('⋯', objectName='secondary')
+            more.setAccessibleName(item['name'] + ' · ' + tr('details'))
+            menu = QMenu(more)
+            menu.addAction(ui_icon('download'), hub_desktop.text(Hub.lang, 0), lambda: self.desktop_shortcut(item))
+            more.setMenu(menu)
+            actions.addWidget(more)
         row.addLayout(actions)
         return tile
 
@@ -2017,6 +2231,9 @@ class Hub(QMainWindow):
         return self.closing or any(isinstance(worker, ProductWorker) and worker.isRunning() for worker in self.workers)
 
     def choose_install_folder(self,product):
+        if STORE_MODE:
+            store_channel.manage_apps()
+            return
         if self.product_busy():
             return
         if self.is_installed(product):self.notify(tr("installation"),tr("folder_installed"));return
@@ -2034,8 +2251,68 @@ class Hub(QMainWindow):
         if self.is_installed(product):self.launch_product(product)
         else:self.start_task(product,"install")
 
+    def launch_pending(self, product_id):
+        return time.monotonic() < self.launch_until.get(product_id, 0)
+
+    def update_launch_buttons(self, product_id):
+        pending = self.launch_pending(product_id)
+        buttons = [button for button, _ in getattr(self, 'product_cards', {}).get(product_id, [])]
+        buttons += [b for b in self.findChildren(QPushButton) if b.property('launchProduct') == product_id]
+        for button in buttons:
+            button.setText(hub_desktop.text(Hub.lang, 6) if pending else tr('launch'))
+            button.setEnabled(not pending and not self.product_busy())
+
+    def desktop_shortcut(self, product):
+        if not self.is_installed(product):
+            self.notify(product['name'], tr('unsupported'))
+            return
+        if any(isinstance(w, DesktopShortcutWorker) and w.isRunning() for w in self.workers):
+            return
+        try:
+            icons = APPDATA / 'shortcut-icons'
+            icons.mkdir(parents=True, exist_ok=True)
+            icon = icons / (product['id'] + '.ico')
+            if not QImage(str(ROOT / 'assets' / (product['id'] + '.png'))).save(str(icon), 'ICO'):
+                raise OSError('Cannot save the application icon.')
+            family = store_channel.product(product['id'])['family'] if STORE_MODE else None
+            executable = Path(self.state['paths'][product['id']]) / product['exe']
+            worker = DesktopShortcutWorker(product['id'], executable, icon, family)
+            worker.completed.connect(lambda error: self.notify(tr('failed') if error else product['name'],
+                                                               error or hub_desktop.text(Hub.lang, 1)))
+            worker.finished.connect(lambda: self.workers.remove(worker) if worker in self.workers else None)
+            self.workers.append(worker)
+            worker.start()
+        except (OSError, ValueError) as error:
+            self.notify(tr('failed'), str(error))
+
     def launch_product(self,product,background=False):
-        if self.product_busy():
+        if self.feature_product_locked(product):
+            self.status_message(tr("running"))
+            return
+        if self.product_busy() or self.launch_pending(product['id']):
+            return
+        self.launch_until[product['id']] = time.monotonic() + 3
+        self.update_launch_buttons(product['id'])
+        QTimer.singleShot(3100, lambda p=product: self.update_launch_buttons(p['id']))
+        if STORE_MODE:
+            try:
+                if not self.is_installed(product):
+                    store_channel.open_product(product['id'])
+                    return
+                if not hasattr(self, 'launch_broker'):
+                    self.launch_broker = LaunchBroker()
+                    QApplication.instance().aboutToQuit.connect(self.launch_broker.close)
+                store_channel.launch_product(product['id'], self.launch_broker.endpoint,
+                                             self.launch_broker.issue(product['id']), background)
+                self.store_launch_until = time.monotonic() + 95
+                if not hasattr(self, 'ecosystem_timer'):
+                    self.ecosystem_timer = QTimer(self)
+                    self.ecosystem_timer.setInterval(3000)
+                    self.ecosystem_timer.timeout.connect(self.poll_ecosystem)
+                    self.ecosystem_timer.start()
+                self.record_activity(product, 'launch')
+            except (OSError, ValueError) as error:
+                self.notify(tr('failed'), str(error))
             return
         exe=Path(self.state["paths"][product["id"]])/product["exe"]
         if not exe.is_file():self.notify(product["name"],tr("unsupported"));return
@@ -2070,7 +2347,18 @@ class Hub(QMainWindow):
         except OSError as error:self.notify(tr("failed"),str(error))
 
     def start_task(self,product,action):
+        if self.feature_product_locked(product):
+            self.status_message(tr('running'))
+            return
         if self.product_busy():
+            if action in ('install', 'update') and not STORE_MODE:
+                self.enqueue_download(product, action)
+            return
+        if STORE_MODE:
+            if action in ('install', 'update'):
+                store_channel.open_product(product['id'])
+            else:
+                store_channel.manage_apps()
             return
         required_hub = (1, 4, 0, 0) if product['id'] == 'control' else (1, 3, 0, 0)
         if action in ('install', 'update') and getattr(sys, 'frozen', False) and not installed_hub_ready(required_hub):
@@ -2107,6 +2395,7 @@ class Hub(QMainWindow):
                 self.notify(tr('failed'), str(error))
                 return
         if action=="update" and not self.is_installed(product):action="install"
+        self.task_queue = [job for job in self.task_queue if job['product'] != product['id']]
         for cards in getattr(self,"product_cards",{}).values():
             for button,_ in cards:button.setEnabled(False)
         for controls in getattr(self,"product_controls",{}).values():
@@ -2123,6 +2412,10 @@ class Hub(QMainWindow):
         progress_row.addWidget(self.task_label, 1)
         self.task_percent = self.copy_label("0%", "eyebrow")
         progress_row.addWidget(self.task_percent)
+        self.pause_download = QPushButton(self.fc('pause'), objectName='secondary')
+        self.pause_download.setVisible(action in ('install', 'update'))
+        self.pause_download.clicked.connect(self.toggle_download_pause)
+        progress_row.addWidget(self.pause_download)
         self.cancel_download = QPushButton(tr("cancel"), objectName="secondary")
         self.cancel_download.setEnabled(action in ("install", "update"))
         self.cancel_download.setVisible(action in ("install", "update"))
@@ -2141,23 +2434,28 @@ class Hub(QMainWindow):
         self.progress.setAccessibleName(tr("running"))
         self.workspace_layout.addWidget(self.task_strip)
         self.status_message(tr("running"))
-        worker=ProductWorker(product,action,self.state["paths"][product["id"]],self.state["hashes"].get(product["id"]),self.state["installed"].get(product["id"])); worker.progress.connect(self.task_progress); worker.transfer.connect(self.transfer_progress); worker.done.connect(lambda a,v,e,d,p=product:self.task_done(p,a,v,e,d)); worker.finished.connect(lambda:self.finish_product_worker(worker)); self.workers.append(worker); self.active_product_worker = worker; worker.start()
+        worker=ProductWorker(product,action,self.state["paths"][product["id"]],self.state["hashes"].get(product["id"]),self.state["installed"].get(product["id"]), self.backup_context(product) if action == "update" and self.state["backup_auto"] else None); worker.progress.connect(self.task_progress); worker.transfer.connect(self.transfer_progress); worker.done.connect(lambda a,v,e,d,p=product:self.task_done(p,a,v,e,d)); worker.finished.connect(lambda:self.finish_product_worker(worker)); self.workers.append(worker); self.active_product_worker = worker; self.active_queue_job = dict(product=product["id"], action=action) if action in ("install", "update") else None; self.persist_download_queue(); worker.start()
 
     def finish_product_worker(self, worker):
         if worker in self.workers:
             self.workers.remove(worker)
         if not self.closing:
             self.refresh_product_states()
+            QTimer.singleShot(0, self.start_next_download)
 
     def cancel_product_download(self):
         worker = getattr(self, "active_product_worker", None)
         if worker and worker.isRunning() and worker.cancellable and self.cancel_download.isEnabled():
             worker.requestInterruption()
+            worker.download_control.set_paused(False)
             self.cancel_download.setEnabled(False)
             self.transfer_details.setText(self.wc("cancelling"))
 
     def transfer_progress(self, received, total, speed, remaining):
         if not self.active_product_worker or self.active_product_worker.isInterruptionRequested():
+            return
+        if self.active_product_worker.download_control.paused:
+            self.transfer_details.setText(self.fc("paused"))
             return
         minutes, seconds = divmod(remaining, 60)
         self.transfer_details.setText(f"{format_bytes(received)} / {format_bytes(total)}   ·   {format_bytes(speed)}/s   ·   {self.wc('remaining')} ~{minutes:02}:{seconds:02}")
@@ -2168,8 +2466,11 @@ class Hub(QMainWindow):
         self.task_strip.setToolTip(message)
         self.task_percent.setText(f"{value}%")
         if value >= 80:
+            if hasattr(self, "pause_download"):
+                self.pause_download.setEnabled(False)
             self.cancel_download.setEnabled(False)
             self.transfer_details.setText(message)
+        self.refresh_download_dialog()
         if not self.state.get("motion", True):
             self.progress.setValue(value)
             self.status_message(message)
@@ -2181,6 +2482,7 @@ class Hub(QMainWindow):
         self.status_message(message)
 
     def task_done(self,product,action,version,error,directory):
+        self.queue_task_finished(action, error)
         for cards in getattr(self,"product_cards",{}).values():
             for button,_ in cards:button.setEnabled(True)
         for controls in getattr(self,"product_controls",{}).values():
@@ -2190,6 +2492,7 @@ class Hub(QMainWindow):
         self.task_strip.hide()
         self.task_strip.deleteLater()
         self.active_product_worker = None
+        self.update_download_button()
         if action == "current":
             self.state["installed"][product["id"]] = version
             self.latest_versions.setdefault(product["id"], version)
@@ -2219,6 +2522,9 @@ class Hub(QMainWindow):
         self.save_state(); self.refresh_product_states()
 
     def confirm_remove(self,product):
+        if STORE_MODE:
+            store_channel.manage_apps()
+            return
         if self.product_busy():
             return
         dialog, layout = self.dialog_panel(tr("remove"), tr("uninstall_confirm").format(name=product["name"]))
@@ -2246,7 +2552,7 @@ class Hub(QMainWindow):
         primary = QPushButton(objectName="primary")
         primary.clicked.connect(lambda: self.primary_product_action(product))
         actions.addWidget(primary)
-        folder = QPushButton(tr("choose_folder"), objectName="secondary")
+        folder = QPushButton(self.wc('windows_settings') if STORE_MODE else tr("choose_folder"), objectName="secondary")
         folder.clicked.connect(lambda: self.choose_install_folder(product))
         actions.addWidget(folder)
         update = QPushButton(tr("update"), objectName="secondary")
@@ -2264,12 +2570,21 @@ class Hub(QMainWindow):
         box.addWidget(hero)
         self.refresh_product_states()
         management, tools = self.section_panel(tr("installation"), "settings")
-        for label, icon, callback in ((self.wc("locate"), "search", lambda: self.locate_product(product)), (self.wc("open_folder"), "folder", lambda: self.open_product_folder(product)), (self.wc("verify"), "shield", lambda: self.start_task(product, "verify"))):
+        operations = ((self.wc("locate"), "search", lambda: self.locate_product(product)), (self.wc("open_folder"), "folder", lambda: self.open_product_folder(product)), (self.wc("verify"), "shield", lambda: self.start_task(product, "verify")))
+        if STORE_MODE:
+            operations = ((self.wc('store_updates'), 'updates', lambda: store_channel.open_product(product['id'])), (self.wc('windows_settings'), 'settings', store_channel.manage_apps))
+        for label, icon, callback in operations:
             button = QPushButton(label, objectName="secondary")
             button.setIcon(ui_icon(icon))
             button.clicked.connect(callback)
             tools.addWidget(button, 0, Qt.AlignLeft)
-        tools.addWidget(self.copy_label(self.wc("verify_note"), "muted"))
+        tools.addWidget(self.copy_label(self.wc('store_managed') if STORE_MODE else self.wc("verify_note"), "muted"))
+        shortcut = QPushButton(hub_desktop.text(Hub.lang, 0), objectName='secondary')
+        shortcut.setIcon(ui_icon('download'))
+        shortcut.clicked.connect(lambda: self.desktop_shortcut(product))
+        shortcut.setVisible(self.is_installed(product))
+        self.product_controls.setdefault(product['id'], []).append(shortcut)
+        tools.addWidget(shortcut, 0, Qt.AlignLeft)
         box.addWidget(management)
         guide = QTextBrowser()
         guide.setOpenExternalLinks(True)
@@ -2407,13 +2722,14 @@ class Hub(QMainWindow):
         worker.start()
 
     def finish_news_refresh(self, refreshed, errors):
+        self.news_errors = list(errors)
         if self.closing:
             return
         if refreshed:
             items = [item for item in self.news_items if item["name"] not in refreshed]
             for releases in refreshed.values():
                 items.extend(releases)
-            self.news_items = sorted(items, key=lambda item: item["date"], reverse=True)
+            self.news_items = hub_news.sorted_news([hub_news.localize(item, Hub.lang) for item in items])
             try:
                 APPDATA.mkdir(parents=True, exist_ok=True)
                 cache = APPDATA / "news-cache.json"
@@ -2449,60 +2765,179 @@ class Hub(QMainWindow):
         copy = " ".join(paragraphs)
         return copy if len(copy) <= 245 else copy[:245].rsplit(" ", 1)[0] + "…"
 
+    def filter_news(self, value):
+        self.news_filter = value
+        self.show_news(self.news_items)
+
+    def set_news_subscription(self, key, checked):
+        choices = self.state['news_subscriptions']
+        if checked and key not in choices:
+            choices.append(key)
+        elif not checked and key in choices:
+            choices.remove(key)
+        self.save_state()
+        self.show_news(self.news_items)
+
+    def set_news_unread(self, checked):
+        self.state['news_unread_only'] = checked
+        self.save_state()
+        self.show_news(self.news_items)
+
+    def mark_all_news_read(self):
+        stamp = datetime.now().isoformat(timespec='seconds')
+        self.state['news_read'].update({hub_news.news_id(item): stamp for item in self.news_items})
+        self.state['news_read'] = dict(list(self.state['news_read'].items())[-1000:])
+        self.save_state()
+        self.show_news(self.news_items)
+
+    def mark_news_read(self, item):
+        key = hub_news.news_id(item)
+        if key not in self.state['news_read']:
+            self.state['news_read'][key] = datetime.now().isoformat(timespec='seconds')
+            self.state['news_read'] = dict(list(self.state['news_read'].items())[-1000:])
+            self.save_state()
+            self.show_news(self.news_items)
+
+    def news_card(self, item, featured=False):
+        tile = QFrame(objectName='newsLead' if featured else 'newsStory')
+        tile.setProperty('newsTag', item['tag'])
+        tile.setProperty('newsSource', item.get('source', 'github'))
+        if featured:
+            layout = self.adaptive_row(980, tile)
+            layout.setContentsMargins(18, 18, 18, 18)
+            layout.setSpacing(24)
+        else:
+            layout = QVBoxLayout(tile)
+            layout.setContentsMargins(14, 14, 14, 16)
+            layout.setSpacing(13)
+        picture = NewsArt(ROOT / 'assets' / 'news' / hub_news.artwork(item), 238 if featured else 168)
+        if featured:
+            layout.addWidget(picture, 2, Qt.AlignVCenter)
+            content = QVBoxLayout()
+            content.setSpacing(12)
+            layout.addLayout(content, 3)
+        else:
+            layout.addWidget(picture)
+            content = layout
+        labels = hub_news.LABELS[Hub.lang]
+        website = item.get('source') == 'website'
+        meta = QHBoxLayout()
+        meta.setSpacing(12)
+        badge = self.copy_label(labels[1 if website else 2].upper(), 'newsSource')
+        meta.addWidget(badge, 0, Qt.AlignLeft)
+        if hub_news.news_id(item) not in self.state['news_read']:
+            meta.addWidget(self.copy_label(self.fc('new'), 'newsSource'), 0, Qt.AlignLeft)
+        meta.addStretch()
+        meta.addWidget(self.copy_label(item['date'], 'muted'), 0, Qt.AlignRight)
+        content.addLayout(meta)
+        content.addWidget(self.copy_label(item['title'], 'newsLeadTitle' if featured else 'newsCardTitle'))
+        excerpt = self.news_excerpt(item['body'])
+        if not featured and len(excerpt) > 175:
+            excerpt = excerpt[:175].rsplit(' ', 1)[0] + '…'
+        if excerpt:
+            content.addWidget(self.copy_label(excerpt, 'body'))
+        content.addStretch(1)
+        actions = QHBoxLayout()
+        button = QPushButton(hub_news.READ[Hub.lang] if website else self.wc('read'),
+                             objectName='primary' if featured else 'secondary')
+        button.setIcon(ui_icon('news', '#141414' if featured else '#D5D0C9'))
+        button.clicked.connect(lambda checked=False, article=item: self.read_article(article))
+        actions.addWidget(button, 0, Qt.AlignLeft)
+        actions.addStretch()
+        content.addLayout(actions)
+        return tile
+
     def show_news(self, items):
         if self.closing:
             return
         self.news_refresh.setEnabled(True)
-        self.news_status.setText(tr("no_news"))
-        self.news_status.setVisible(not items)
+        errors = getattr(self, 'news_errors', [])
+        self.news_status.setText(NEWS_OFFLINE[Hub.lang] if errors else tr('no_news'))
+        self.news_status.setVisible(bool(errors) or not items)
         while self.news_content.count():
             child = self.news_content.takeAt(0).widget()
             if child:
+                child.hide()
                 child.deleteLater()
-        for index, item in enumerate(items):
-            featured = index == 0
-            tile = QFrame(objectName="newsLead" if featured else "newsStory")
-            row = QHBoxLayout(tile)
-            row.setContentsMargins(17, 15, 17, 15)
-            row.setSpacing(13)
-            product = next((product for product in PRODUCTS if product["name"] == item["name"]), None)
-            thumbnail = self.asset_image(product["id"] + ".png", 52 if featured else 38) if product else self.icon_label("news", "#F4CC0C", 29)
-            row.addWidget(thumbnail, 0, Qt.AlignTop)
-            story = QVBoxLayout()
-            story.setSpacing(7)
-            info = QHBoxLayout()
-            info.addWidget(self.copy_label(item["name"], "eyebrow"), 1)
-            info.addWidget(self.copy_label(item["date"], "muted"), 0, Qt.AlignRight)
-            story.addLayout(info)
-            story.addWidget(self.copy_label(item["title"], "newsTitle" if featured else "productTitle"))
-            excerpt = self.news_excerpt(item["body"])
-            if excerpt:
-                story.addWidget(self.copy_label(excerpt, "body"))
-            link = QPushButton(self.wc("read"), objectName="secondary")
-            link.setIcon(ui_icon("news"))
-            link.clicked.connect(lambda checked=False, article=item: self.read_article(article))
-            story.addWidget(link, 0, Qt.AlignLeft)
-            row.addLayout(story, 1)
-            self.news_content.addWidget(tile)
+        selected = self.news_filter
+        subscribed = [item for item in items if hub_news.subscription(item) in self.state['news_subscriptions']]
+        unread = [item for item in subscribed if hub_news.news_id(item) not in self.state['news_read']]
+        eligible = unread if self.state['news_unread_only'] else subscribed
+        self.news_unread_button.setCount(len(unread))
+        self.news_unread_button.setChecked(self.state['news_unread_only'])
+        visible = [item for item in eligible if selected == 'all' or
+                   (item.get('source') == 'website') == (selected == 'studio')]
+        for key, button in self.news_filter_buttons.items():
+            count = sum(key == 'all' or (item.get('source') == 'website') == (key == 'studio') for item in eligible)
+            button.setCount(count)
+            button.setChecked(key == selected)
+        self.news_count.setText(str(len(visible)) + ' / ' + str(len(items)))
+        if not visible:
+            if items:
+                empty = QFrame(objectName='newsStory')
+                content = QVBoxLayout(empty)
+                content.setContentsMargins(24, 32, 24, 32)
+                content.addWidget(self.icon_label('news', '#F4CC0C', 32), 0, Qt.AlignHCenter)
+                label = self.copy_label(hub_news.LABELS[Hub.lang][5], 'subtitle')
+                label.setAlignment(Qt.AlignCenter)
+                content.addWidget(label)
+                self.news_content.addWidget(empty)
+            return
+        lead = QWidget()
+        lead_content = QVBoxLayout(lead)
+        lead_content.setContentsMargins(0, 0, 0, 0)
+        lead_content.setSpacing(10)
+        lead_content.addWidget(self.copy_label(hub_news.LABELS[Hub.lang][3], 'section'))
+        lead_content.addWidget(self.news_card(visible[0], featured=True))
+        self.news_content.addWidget(lead)
+        if len(visible) > 1:
+            collection = QWidget()
+            content = QVBoxLayout(collection)
+            content.setContentsMargins(0, 8, 0, 0)
+            content.setSpacing(14)
+            content.addWidget(self.copy_label(hub_news.LABELS[Hub.lang][4], 'section'))
+            host = QWidget()
+            self.news_grid = ProductGrid(max_columns=2, column_width=320)
+            host.setLayout(self.news_grid)
+            for item in visible[1:]:
+                self.news_grid.addWidget(self.news_card(item))
+            content.addWidget(host)
+            self.news_content.addWidget(collection)
 
     def read_article(self, item):
+        self.mark_news_read(item)
         dialog, content = self.dialog_panel(item["title"], item["name"] + " · " + item["date"], "news")
-        dialog.resize(680, 560)
+        dialog.resize(760, 700)
+        content.addWidget(NewsArt(ROOT / 'assets' / 'news' / hub_news.artwork(item), 164))
         body = QTextBrowser()
         document = body.document()
         document.setDefaultStyleSheet("body { color:#DFDFDF; font-size:14px; } h1,h2,h3 { color:#F4CC0C; } a { color:#F4CC0C; } td,th { padding:6px; }")
-        document.setMarkdown(item["body"], QTextDocument.MarkdownNoHTML)
+        article_body = item["body"]
+        website_story = item.get('source') == 'website'
+        if STORE_MODE and not website_story:
+            # Store acquisition stays in Store, including links in release notes.
+            article_body = re.sub(r"!?\[([^\]]*)\]\([^\s)]+\)", r"\1", article_body)
+            article_body = re.sub(r"https?://[^\s<>]+", "", article_body)
+        document.setMarkdown(article_body, QTextDocument.MarkdownNoHTML)
         body.setOpenLinks(False)
         body.anchorClicked.connect(lambda url: webbrowser.open(url.toString()) if url.scheme() in ("https", "http") else None)
         content.addWidget(body, 1)
-        release = QPushButton(tr("open_release"), objectName="secondary")
+        release = QPushButton(tr('open_site') if website_story else self.wc("store_updates") if STORE_MODE else tr("open_release"), objectName="secondary")
         release.setIcon(ui_icon("external"))
-        release.clicked.connect(lambda: webbrowser.open(item["url"]))
+        if STORE_MODE and not website_story:
+            product = next((p for p in PRODUCTS if p["name"] == item["name"]), None)
+            release.clicked.connect(lambda: store_channel.open_product(product["id"]) if product else store_channel.open_updates())
+        else:
+            release.clicked.connect(lambda: webbrowser.open(item["url"]))
         content.addWidget(release, 0, Qt.AlignLeft)
         self.dialog_actions(dialog, content, "OK")
         self.present_dialog(dialog)
 
     def check_hub_update(self, manual=False):
+        if STORE_MODE:
+            if manual:
+                store_channel.open_updates()
+            return
         if self.closing or not getattr(sys, "frozen", False):
             return
         if not manual and not self.state.get("hub_auto_update", True):
@@ -2564,9 +2999,15 @@ class Hub(QMainWindow):
         except (OSError, ValueError) as error:
             self.notify(tr("updates"), str(error))
             return
+        self.ecosystem_quit = True
         self.close()
 
     def check_updates(self,silent=False,include_hub=True):
+        if STORE_MODE:
+            self.refresh_product_states()
+            if not silent:
+                store_channel.open_updates()
+            return
         if not silent and include_hub:
             self.check_hub_update(manual=True)
         if self.closing or any(isinstance(worker, UpdateCheckWorker) for worker in self.workers):
@@ -2622,7 +3063,7 @@ class Hub(QMainWindow):
             status_key = "update_available" if update else ("up_to_date" if version_key(current) else "not_installed_state")
             status = QHBoxLayout()
             icon = "download" if update else ("check" if latest and current else "info")
-            status.addWidget(self.icon_label(icon, "#F4CC0C" if update else "#BFBFBF", 16))
+            status.addWidget(self.icon_label(icon, "#F4CC0C" if update else "#BFBFBF", 20))
             status_text = self.wc("version_unknown") if current and not version_key(current) else tr(status_key)
             status.addWidget(self.copy_label(status_text if latest else failed_label, "eyebrow" if update else "releaseStatus"), 1)
             card_layout.addLayout(status)
@@ -2652,7 +3093,6 @@ class Hub(QMainWindow):
 
     def closeEvent(self, event):
         if (not getattr(self, 'ecosystem_quit', False) and
-                any(p.poll() is None for p in getattr(self, 'ecosystem_processes', [])) and
                 QSystemTrayIcon.isSystemTrayAvailable()):
             self.ensure_ecosystem_tray()
             self.hide()
@@ -2670,26 +3110,71 @@ class Hub(QMainWindow):
             QTimer.singleShot(150, lambda: self.close() if self.closing else None)
             return
         super().closeEvent(event)
+        if getattr(self, 'ecosystem_quit', False) and event.isAccepted():
+            if hasattr(self, 'ecosystem_tray'):
+                self.ecosystem_tray.hide()
+            QApplication.instance().quit()
 
     def ensure_ecosystem_tray(self):
         if hasattr(self, 'ecosystem_tray'):
             self.ecosystem_tray.show()
             return
         tray = QSystemTrayIcon(self.windowIcon(), self)
-        menu = QMenu(self)
-        menu.addAction('Enigma Hub', self.restore_window)
-        for product in PRODUCTS:
-            menu.addAction(product['name'], lambda checked=False, p=product: self.launch_product(p))
-        menu.addSeparator()
-        exit_text = {'ru': 'Выйти из Hub', 'en': 'Quit Hub', 'ro': 'Închide Hub',
-                     'de': 'Hub beenden', 'es': 'Salir de Hub', 'fr': 'Quitter Hub'}
-        menu.addAction(exit_text[Hub.lang], self.quit_ecosystem)
-        tray.setContextMenu(menu)
+        # Windows can render QMenu through an unstyled native HMENU. Use our
+        # own Qt popup so layout, vector icons and keyboard focus stay consistent.
+        tray.setContextMenu(None)
         tray.setToolTip('Enigma Hub')
-        tray.activated.connect(lambda reason: self.restore_window()
-                              if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
+        tray.activated.connect(self.tray_activated)
         tray.show()
         self.ecosystem_tray = tray
+
+    def build_tray_popup(self):
+        previous = getattr(self, 'ecosystem_popup', None)
+        if previous is not None:
+            previous.hide()
+            previous.deleteLater()
+        language = Hub.lang
+        busy = self.product_busy()
+        status = tr('running') if busy else hub_desktop.text(language, 6) if any(self.launch_pending(p['id']) for p in PRODUCTS) else ''
+        popup = hub_tray.TrayPopup(self, HUB_VERSION, language, status)
+        popup.add_action(hub_tray.LABELS[language][0], ui_icon('home'), self.restore_window)
+        popup.add_action(self.fc("quick_launch"), ui_icon("search"), self.show_quick_launch)
+        popup.add_action(self.fc("downloads"), ui_icon("download"), self.show_downloads)
+        popup.divider()
+        popup.section(hub_tray.LABELS[language][1])
+        installed = [p for p in PRODUCTS if self.is_installed(p)]
+        installed.sort(key=lambda p: self.state['recent'].get(p['id'], ''), reverse=True)
+        for product in installed:
+            popup.add_action(product['name'], QIcon(str(ROOT / 'assets' / (product['id'] + '.png'))),
+                             lambda p=product: self.launch_product(p),
+                             enabled=not busy and not self.launch_pending(product['id']), key=product['id'])
+        if not installed:
+            empty = QLabel(hub_tray.LABELS[language][3], objectName='trayStatus')
+            empty.setWordWrap(True)
+            empty.setContentsMargins(10, 6, 10, 8)
+            popup.content.addWidget(empty)
+        popup.divider()
+        def open_settings():
+            self.restore_window()
+            self.navigate(4, False)
+            self.select_settings_section(0)
+        def open_updates():
+            self.restore_window()
+            self.navigate(4, False)
+            self.select_settings_section(2)
+            self.check_updates()
+        popup.add_action(tr('settings'), ui_icon('settings'), open_settings)
+        popup.add_action(tr('check_updates'), ui_icon('updates'), open_updates, enabled=not busy)
+        popup.divider()
+        popup.add_action(hub_desktop.text(language, 7), ui_icon('power'), self.quit_ecosystem, enabled=not busy)
+        self.ecosystem_popup = popup
+        return popup
+
+    def tray_activated(self, reason):
+        if reason == QSystemTrayIcon.Context:
+            self.build_tray_popup().show_at(QCursor.pos())
+        elif reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick):
+            self.restore_window()
 
     def quit_ecosystem(self):
         # Never terminate a product: Disk may be writing a snapshot or report.
@@ -2699,12 +3184,24 @@ class Hub(QMainWindow):
         self.ecosystem_quit = True
         self.close()
 
+    def ecosystem_active(self):
+        if STORE_MODE:
+            for product in PRODUCTS:
+                try:
+                    package = store_channel.installed(product['id'])
+                    if package and running_product(package['folder'] / product['exe']):
+                        return True
+                except OSError:
+                    pass
+            return False
+        return any(p.poll() is None for p in getattr(self, 'ecosystem_processes', []))
+
     def poll_ecosystem(self):
-        self.ecosystem_processes = [p for p in self.ecosystem_processes if p.poll() is None]
-        if not self.ecosystem_processes and hasattr(self, 'ecosystem_tray'):
-            self.ecosystem_tray.hide()
-            if not self.isVisible():
-                self.close()
+        if not STORE_MODE:
+            self.ecosystem_processes = [p for p in getattr(self, 'ecosystem_processes', []) if p.poll() is None]
+        # The broker and tray outlive companion apps; never reveal or exit Hub here.
+        if hasattr(self, 'ecosystem_timer'):
+            self.ecosystem_timer.stop()
 
     def ecosystem_request(self, request):
         if not isinstance(request, dict):
@@ -2714,6 +3211,8 @@ class Hub(QMainWindow):
         if product is None or action not in ('open', 'launch', 'updates', 'remove'):
             return
         raw = request.get('exe', '')
+        if STORE_MODE and raw:
+            return
         if raw:
             exe = Path(raw)
             # IPC accepts only the known product executable, never shell arguments.
@@ -2724,14 +3223,15 @@ class Hub(QMainWindow):
             except (ValueError, OSError):
                 return
             if self.product_busy():
-                self.restore_window()
+                if action != 'launch':
+                    self.restore_window()
                 return
             self.state['paths'][product['id']] = str(exe.parent)
             self.save_state()
             self.refresh_product_states()
             self.refresh_library()
         background = request.get('background') is True and product['id'] == 'control' and action == 'launch'
-        if not background:
+        if action != 'launch':
             self.restore_window()
             self.navigate(2, False)
         if action == 'launch':
@@ -2772,13 +3272,17 @@ def main():
     parser.add_argument('--product-exe', default='')
     parser.add_argument('--background', action='store_true')
     args, _ = parser.parse_known_args()
-    background_start = args.background and args.product == 'control' and args.action == 'launch'
-    request = {'product': args.product, 'action': args.action, 'exe': args.product_exe, 'background': background_start}
+    if STORE_MODE:
+        incoming = store_channel.hub_request(sys.argv[1:])
+        if incoming:
+            args.product, args.action, args.product_exe, args.background = incoming['product'], incoming['action'], '', incoming['background']
+    background_start = args.background or (args.product is not None and args.action == 'launch')
+    request = {'product': args.product, 'action': args.action, 'exe': args.product_exe, 'background': args.background}
     configure_display()
     app = QApplication(sys.argv)
     app.setApplicationName("Enigma Hub")
     app.setApplicationDisplayName("Enigma Hub")
-    if sys.platform == "win32":
+    if sys.platform == "win32" and not STORE_MODE:
         set_process_identity()
     app.setOrganizationName("Enigma Studio")
     app.setStyle("Fusion")
@@ -2813,7 +3317,7 @@ def main():
                     return
                 try:
                     incoming = json.loads(buffer.decode('utf-8')) if buffer != b'activate' else {}
-                    if not isinstance(incoming, dict) or not (incoming.get('background') is True and incoming.get('product') == 'control' and incoming.get('action') == 'launch'):
+                    if isinstance(incoming, dict) and not incoming.get('product') and incoming.get('background') is not True:
                         window.restore_window()
                     window.ecosystem_request(incoming)
                 except (ValueError, OSError, TypeError):

@@ -9,12 +9,13 @@ import unittest
 
 
 class StartupTests(unittest.TestCase):
-    def test_control_autostart_stays_hidden_and_normal_reopen_restores_hub(self):
-        import json
-        root = Path(__file__).resolve().parents[1]
-        with tempfile.TemporaryDirectory() as folder:
-            environment = dict(os.environ, APPDATA=folder)
-            script = """import os, json
+    def test_direct_app_launches_and_windows_startup_remain_hidden(self):
+        for arguments in (["--product", "control", "--action", "launch", "--background"], ["--product", "cube", "--action", "launch"], ["--product", "disk", "--action", "launch"], ["--background"]):
+            import json
+            root = Path(__file__).resolve().parents[1]
+            with tempfile.TemporaryDirectory() as folder:
+                environment = dict(os.environ, APPDATA=folder)
+                script = """import os, json, sys
 from pathlib import Path
 import enigma_hub as h
 from PyQt5.QtCore import QTimer
@@ -22,6 +23,8 @@ from PyQt5.QtWidgets import QApplication
 original = h.Hub.__init__
 def initialize(self):
     original(self)
+    if "--background" in sys.argv and "--product" not in sys.argv:
+        QTimer.singleShot(100, lambda: request(self, dict(background=True)))
     QTimer.singleShot(7000, QApplication.instance().quit)
 h.Hub.__init__ = initialize
 h.Hub.load_news = lambda self: None
@@ -33,30 +36,30 @@ def request(self, incoming):
 h.Hub.ecosystem_request = request
 raise SystemExit(h.main())
 """
-            command = [sys.executable, '-c', script]
-            with (Path(folder) / 'process.log').open('w') as log:
-                first = subprocess.Popen(command + ['--product', 'control', '--action', 'launch', '--background'], cwd=root, env=environment, stdout=log, stderr=log)
-                try:
-                    time.sleep(3)
-                    observations = Path(folder) / 'observations.jsonl'
-                    initial = json.loads(observations.read_text().splitlines()[0])
-                    self.assertFalse(initial['visible'])
-                    self.assertFalse(initial['any_visible'])
-                    second = subprocess.run(command, cwd=root, env=environment, stdout=log, stderr=log, timeout=10)
-                    self.assertEqual(second.returncode, 0)
-                    deadline = time.monotonic() + 2
-                    while len(observations.read_text().splitlines()) < 2 and time.monotonic() < deadline:
-                        time.sleep(.05)
-                    self.assertTrue(json.loads(observations.read_text().splitlines()[-1])['visible'])
-                finally:
-                    first.wait(timeout=12)
-            self.assertNotIn('Traceback', (Path(folder) / 'process.log').read_text())
+                command = [sys.executable, '-c', script]
+                with (Path(folder) / 'process.log').open('w') as log:
+                    first = subprocess.Popen(command + arguments, cwd=root, env=environment, stdout=log, stderr=log)
+                    try:
+                        time.sleep(3)
+                        observations = Path(folder) / 'observations.jsonl'
+                        initial = json.loads(observations.read_text().splitlines()[0])
+                        self.assertFalse(initial['visible'])
+                        self.assertFalse(initial['any_visible'])
+                        second = subprocess.run(command, cwd=root, env=environment, stdout=log, stderr=log, timeout=10)
+                        self.assertEqual(second.returncode, 0)
+                        deadline = time.monotonic() + 2
+                        while len(observations.read_text().splitlines()) < 2 and time.monotonic() < deadline:
+                            time.sleep(.05)
+                        self.assertTrue(json.loads(observations.read_text().splitlines()[-1])['visible'])
+                    finally:
+                        first.wait(timeout=12)
+                self.assertNotIn('Traceback', (Path(folder) / 'process.log').read_text())
 
     def test_product_request_is_forwarded_to_existing_hub(self):
         root = Path(__file__).resolve().parents[1]
         with tempfile.TemporaryDirectory() as folder:
             environment = dict(os.environ, APPDATA=folder)
-            script = """import os, json
+            script = """import os, json, sys
 from pathlib import Path
 import enigma_hub as h
 from PyQt5.QtCore import QTimer
@@ -64,6 +67,8 @@ from PyQt5.QtWidgets import QApplication
 original = h.Hub.__init__
 def initialize(self):
     original(self)
+    if "--background" in sys.argv and "--product" not in sys.argv:
+        QTimer.singleShot(100, lambda: request(self, dict(background=True)))
     QTimer.singleShot(7000, QApplication.instance().quit)
 h.Hub.__init__ = initialize
 h.Hub.load_news = lambda self: None

@@ -182,6 +182,7 @@ class AuditInstallerTests(unittest.TestCase):
         stream = Mock()
         stream.__enter__ = Mock(return_value=stream)
         stream.__exit__ = Mock(return_value=False)
+        stream.status = 200
         stream.read.side_effect = [payload, OSError("connection reset")]
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
@@ -196,7 +197,9 @@ class AuditInstallerTests(unittest.TestCase):
                 worker.run()
             self.assertIn("connection reset", results[0][2])
             self.assertEqual(executable.read_bytes(), b"previous working app")
-            self.assertEqual(list((root / "downloads").glob("*.part")), [])
+            partials = list((root / "downloads").glob("*.part"))
+            self.assertEqual(len(partials), 1)
+            self.assertEqual(partials[0].read_bytes(), payload)
 
     def test_failed_product_copy_cleans_partial_executable(self):
         product = hub.PRODUCTS[1]
